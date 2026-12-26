@@ -108,7 +108,7 @@ class CompanionSchemaContractTest {
         assertTrue(sql.contains("SET `tts_model_id` = 'TTS_DoubaoSeedTTS2'"));
         assertTrue(sql.contains("`tts_model_id` = 'TTS_EdgeTTS'"));
         assertTrue(sql.contains("`is_enabled` = 1"));
-        assertTrue(sql.contains("TTS_DoubaoSeedTTS2_006"));
+        assertTrue(sql.contains("TTS_DoubaoSeedTTS2_06"));
         assertTrue(sql.contains("TTS_DoubaoSeedTTS2_026"));
         assertTrue(rollbackSql.contains("SET `tts_model_id` = 'TTS_EdgeTTS'"));
         assertTrue(rollbackSql.contains("TTS_EdgeTTS0012"));
