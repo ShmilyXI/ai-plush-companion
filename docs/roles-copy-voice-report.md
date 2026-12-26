@@ -4,13 +4,13 @@
 
 | 角色 | 音色 | 选择理由 |
 | --- | --- | --- |
-| 紫萱 | 温柔小雅 2.0（TTS_DoubaoSeedTTS2_006） | 女青年，轻柔温婉，贴合倾听和留白。 |
+| 紫萱 | 温柔小雅 2.0（TTS_DoubaoSeedTTS2_06） | 女青年，轻柔温婉，贴合倾听和留白。 |
 | 阿澈 | 刘飞 2.0（TTS_DoubaoSeedTTS2_019） | 男青年，理性稳重，符合冷静直接的朋友感。 |
-| 小满 | 开朗姐姐 2.0（TTS_DoubaoSeedTTS2_008） | 女青年，明快爽朗，承接她的热乎和活力。 |
+| 小满 | 开朗姐姐 2.0（TTS_DoubaoSeedTTS2_08） | 女青年，明快爽朗，承接她的热乎和活力。 |
 | 苏念 | 柔美女友 2.0（TTS_DoubaoSeedTTS2_027） | 女青年，软糯贴心，适合日常恋人模式。 |
 | 年糕 | 甜美悦悦 2.0（TTS_DoubaoSeedTTS2_029） | 现有豆包音色保持不变，甜美软糯。 |
-| 晚舟 | 云舟 2.0（TTS_DoubaoSeedTTS2_010） | 男青年，成熟理性且有条理，适合深夜茶馆店主。 |
-| 江屿 | 阳光青年 2.0（TTS_DoubaoSeedTTS2_012） | 男青年，阳光开朗，符合水族馆饲养员的少年气。 |
+| 晚舟 | 云舟 2.0（TTS_DoubaoSeedTTS2_10） | 男青年，成熟理性且有条理，适合深夜茶馆店主。 |
+| 江屿 | 阳光青年 2.0（TTS_DoubaoSeedTTS2_12） | 男青年，阳光开朗，符合水族馆饲养员的少年气。 |
 | 小乐 | 亲切女声 2.0（TTS_DoubaoSeedTTS2_036） | 女青年，温柔亲切，适合对长辈称“您”的孙女角色。 |
 | 秋白 | 知性女声 2.0（TTS_DoubaoSeedTTS2_032） | 女青年，沉稳清晰，符合生活助理的干练感。 |
 | 枫糖 | 俏皮女声 2.0（TTS_DoubaoSeedTTS2_026） | 女青年，灵动有活力，能承接英语学习搭子的元气。 |
@@ -19,4 +19,4 @@
 
 12356 号码核实结论是正确。新华网报道了全国统一心理援助热线 12356 的启用和心理咨询、情绪疏导、危机干预用途，国家卫生健康委英文站也报道了 12356 热线作为公共心理援助服务。代码无需修改。出处见 [新华网 2025-01-07](https://www.news.cn/politics/20250107/cd7d265f2b4e46409e5b3b290e6840b4/c.html)、[新华网 2025-05-08](https://www.news.cn/politics/20250508/b45e439c15bb4732858ad5c7640e9ba9/c.html)、[国家卫生健康委 2025-02-14](https://en.nhc.gov.cn/2025-02/14/c_86389.htm)。
 
-本机 zixuan_esp32_server 只读聚合查询结果：豆包 SeedTTS 2.0 模型已启用，9 个迁移目标音色中只有 5 个存在，缺少 TTS_DoubaoSeedTTS2_006、TTS_DoubaoSeedTTS2_008、TTS_DoubaoSeedTTS2_010、TTS_DoubaoSeedTTS2_012。迁移会按设计静默跳过这些记录，部署前需先补齐音色数据并重新执行迁移，或者调整目标映射。
+本机 zixuan_esp32_server 只读聚合查询结果：豆包 SeedTTS 2.0 模型已启用，9 个迁移目标音色中只有 5 个存在，缺少 TTS_DoubaoSeedTTS2_06、TTS_DoubaoSeedTTS2_08、TTS_DoubaoSeedTTS2_10、TTS_DoubaoSeedTTS2_12。迁移会按设计静默跳过这些记录，部署前需先补齐音色数据并重新执行迁移，或者调整目标映射。

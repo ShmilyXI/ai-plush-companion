@@ -167,7 +167,7 @@ class CompanionBootstrapServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_019", ache.getTtsVoiceId());
         org.junit.jupiter.api.Assertions.assertEquals("llm-default", ache.getLlmModelId());
         org.junit.jupiter.api.Assertions.assertTrue(ache.getSystemPrompt().contains("结构化情绪协议"));
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_008", byCode.apply("xiaoman-companion").getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_08", byCode.apply("xiaoman-companion").getTtsVoiceId());
         AgentTemplateEntity niangao = byCode.apply("niangao-companion");
         org.junit.jupiter.api.Assertions.assertEquals("年糕", niangao.getAgentName());
         org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2", niangao.getTtsModelId());
@@ -175,7 +175,7 @@ class CompanionBootstrapServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2", byCode.apply("xiaoman-companion").getTtsModelId());
         AgentTemplateEntity jiangyu = byCode.apply("jiangyu-companion");
         org.junit.jupiter.api.Assertions.assertEquals("江屿", jiangyu.getAgentName());
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_012", jiangyu.getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_12", jiangyu.getTtsVoiceId());
         AgentTemplateEntity xiaole = byCode.apply("xiaole-companion");
         org.junit.jupiter.api.Assertions.assertEquals("小乐", xiaole.getAgentName());
         org.junit.jupiter.api.Assertions.assertTrue(xiaole.getSystemPrompt().contains("《老街坊故事集》"));
