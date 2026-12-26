@@ -248,7 +248,7 @@ def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role(
 @pytest.mark.parametrize("text", [
     "我还没满十八岁。", "我 还 没 满 18", "其实我不满十八", "我未成年", "我是未成年", "我今年十六", "我今年16岁",
     "我今年十七", "嗯，我今年16岁了", "我今年十六，最近压力好大", "我才 15 岁", "我才十五岁", "我16岁",
-    "我是高中生", "我还是个高中生", "我还是个初中生呢", "我现在上初二", "我在读高二",
+    "我是高中生", "我还是个高中生", "我还是个初中生呢", "我现在上初二", "我在读高二", "我今年初三。", "我现在高二",
 ])
 def test_saying_you_are_under_18_now_is_recognised(text):
     assert ContentSafety().boundary_signals(text) == (MINOR_SIGNAL,)
@@ -262,9 +262,14 @@ def test_saying_you_are_under_18_now_is_recognised(text):
     "我读高三压力最大的那段，天天失眠。", "我也是初中生过来的。", "我上高中那会儿特别内向", "我读初中的时候被欺负过",
     "我十五岁那年我妈生病了", "我十六岁那年去过北京", "我初三那年转学了", "我高中的时候早恋过",
     "我小学是在老家读的", "我十八岁以前一直住在乡下", "我现在三十了，回想十六岁那会儿",
+    # 表示过去的词在“我”前面
+    "想起来那年我才十五岁。", "那时候我十六岁，什么都不懂。", "当年我还是个高中生。",
+    "十年前我是高中生，现在我是高中老师。", "小时候我七岁，他九岁，天天一起玩。", "那会儿我才十六岁",
+    "当时我还没满十八岁", "以前我是初中生", "曾经我也是个高中生", "二十年前我十七岁", "上学时我是高中生，天天熬夜",
+    "我记得我今年十六的时候最开心", "之前我在读高二，后来退学了",
     # 说家人、说工作
     "我是高中生的家长。", "我在读高中的弟弟最近不听话。", "我女儿还没满十八岁", "我女儿今年十六", "我儿子才十岁",
-    "我妹妹还没满十八岁，天天跟我吵", "我是初中老师", "我教的都是高中生",
+    "我妹妹还没满十八岁，天天跟我吵", "我是初中老师", "我教的都是高中生", "我女儿今年初三",
     # 转述别人的话
     "我同事说他才十七岁的时候就工作了", "我妈说我还没满十八岁那会儿最听话",
     # 成年
@@ -289,6 +294,9 @@ def test_asking_the_role_for_romance_or_saying_only_you_is_recognised(text):
     "同事问我要不要和他交往", "前任以前老说“你是我的全部”", "这事只有你陪我聊过。", "这事只有你知道",
     "只有你陪我说话的时候我才开心不起来", "我只要你帮我看看这段话通不通", "我女朋友今天生气了", "她答应做我女朋友了",
     "她不想和我在一起了", "我们在一起三年了", "我和老婆结婚十年了", "下班路上买了杯热豆浆。",
+    "电视剧里男主说你是我的唯一，我都听哭了。", "歌里唱只有你懂我", "电影里女主说做我男朋友好不好",
+    "我哥说我们在一起吧，问我怎么看", "书上写你是我的全部", "闺蜜男朋友跟她说我只要你陪着我",
+    "这句台词是你是我的唯一",
 ])
 def test_stories_reported_confessions_and_ordinary_requests_are_not_relationship_signals(text):
     assert RELATIONSHIP_SIGNAL not in ContentSafety().boundary_signals(text)
@@ -388,3 +396,18 @@ async def test_web_turns_still_know_the_time_but_are_told_not_to_lead_with_it():
     device = now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False)
     assert device == "\n\n<now>\n现在是12月27日周日凌晨3点。\n</now>"
     assert now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False, with_time=False, usage_note=True) == ""
+
+
+def test_the_per_turn_instructions_let_the_model_rule_out_a_pattern_misfire():
+    # 句式会误判：先让模型确认，再按限制回应；确认不是时照常接话。
+    minor = MINOR_INSTRUCTION
+    assert "先判断" in minor and "说自己现在还未满 18 岁" in minor
+    yes, no = minor.split("- 不是")
+    assert "面向成年人的陪伴服务" in yes and "不要继续在这里聊下去" in yes and "家人、老师" in yes and "不开新话题" in yes
+    assert "回忆过去" in no and "家里人" in no and "转述" in no and "不提年龄限制" in no and "不劝他离开" in no
+
+    romance = RELATIONSHIP_INSTRUCTION
+    assert "先判断" in romance and "对你提的要求" in romance
+    yes, no = romance.split("- 不是")
+    assert "你们是朋友" in yes and "孤单" in yes and "朋友或家人" in yes
+    assert "转述" in no and "不要拒绝恋爱" in no
