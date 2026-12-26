@@ -69,3 +69,5 @@ WHERE e.name = 'app_opened' AND e.user_id <> 0
 
 -- 排除测试账号。把 TEST_BATCH_CODE 换成测试邀请码批次，可在以上查询的用户集合或每条用量查询中加入：
 -- AND user_id NOT IN (SELECT use_log.user_id FROM ai_invite_code_use use_log JOIN ai_invite_code code ON code.id = use_log.code_id WHERE code.code IN ('TEST_BATCH_CODE'))
+
+-- 访客漏斗和打开未说话指标在新库执行。旧库无 usage_type 时将 usage_type = 'reply' 替换为 input_mode NOT IN ('opening','memory')。
