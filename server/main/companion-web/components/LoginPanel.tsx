@@ -152,11 +152,17 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
         : method === 'password'
           ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password) })
           : await post('/api/auth/login', { phone, code: code.trim(), consentVersion: CONSENT_VERSION })
-      if (result.ok) { track(mode === 'register' ? 'registration_succeeded' : method === 'code' ? 'sms_verified' : 'password_login_succeeded'); onSignedIn(); return }
+      if (result.ok) {
+        // 漏斗里“短信验证通过”的一步：验证码登录、直接注册都算，flow 区分是从哪条路过来的。密码登录不算。
+        if (mode === 'register') { track('sms_verified', { flow: 'register' }); track('registration_succeeded') }
+        else if (method === 'code') track('sms_verified', { flow: 'login' })
+        else track('password_login_succeeded')
+        onSignedIn(); return
+      }
       if (mode === 'login' && method === 'code' && result.code === PHONE_NOT_REGISTERED) {
         // 验证码还有效，带着手机号和验证码去注册，只差设个密码。
         switchTo('register')
-        track('sms_verified')
+        track('sms_verified', { flow: 'login_unregistered' })
         track('registration_started_from_sms')
         setNotice('这个手机号还没有注册。设置一个密码，就能完成注册')
         // 密码框要等切到注册后才出现。

@@ -3,6 +3,11 @@ import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LoginPanel from './LoginPanel'
 
+// 记下上报了哪些事件，不真的发出去。
+const tracked = vi.hoisted(() => [] as Array<{ name: string; props?: Record<string, unknown> }>)
+vi.mock('../lib/track', () => ({ track: (name: string, props?: Record<string, unknown>) => { tracked.push(props ? { name, props } : { name }) } }))
+const trackedNames = () => tracked.map((item) => item.name)
+
 // 密码加密要先取服务端公钥，这里换成一眼能看出来的假密文。
 vi.mock('../lib/password', async (original) => ({
   ...await original<typeof import('../lib/password')>(),
@@ -22,6 +27,123 @@ describe('LoginPanel', () => {
 
   beforeEach(() => {
     onSignedIn.mockReset()
+    tracked.length = 0
+  })
+
+  /** 填好手机号和验证码，勾上同意。 */
+  function fillPhoneAndCode() {
+    fireEvent.change(screen.getByRole('textbox', { name: '手机号' }), { target: { value: '13800138000' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '验证码' }), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+  }
+
+  it('opens on sign-up with the invite code from the link filled in', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    render(<LoginPanel onSignedIn={onSignedIn} initialInviteCode="INVITE88" />)
+
+    expect(screen.getByRole('tab', { name: '注册' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('textbox', { name: '邀请码' })).toHaveValue('INVITE88')
+    expect(tracked).toEqual([{ name: 'login_page_viewed', props: { invite: true } }])
+  })
+
+  it('opens on sign-in when the link carries no invite code', () => {
+    vi.stubGlobal('fetch', vi.fn())
+    render(<LoginPanel onSignedIn={onSignedIn} />)
+
+    expect(screen.getByRole('tab', { name: '登录' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('textbox', { name: '邀请码' })).not.toBeInTheDocument()
+    expect(tracked).toEqual([{ name: 'login_page_viewed' }])
+  })
+
+  it('reports a sent code, a wrong captcha and a code sign-in as separate funnel steps', async () => {
+    let captchaRight = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== '/api/auth/sms-code') return json({ data: { ok: true } })
+      return captchaRight ? json({ data: { sent: true } }) : json({ error: '图形验证码错误', code: 10067 }, 400)
+    }))
+    render(<LoginPanel onSignedIn={onSignedIn} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: '手机号' }), { target: { value: '13800138000' } })
+    fireEvent.click(screen.getByRole('button', { name: '获取验证码' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '图片里的字符' }), { target: { value: 'wrong' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送验证码' }))
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('图形验证码错误')
+    captchaRight = true
+    fireEvent.change(screen.getByRole('textbox', { name: '图片里的字符' }), { target: { value: 'aB3dE' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送验证码' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('验证码已发送')
+
+    fillPhoneAndCode()
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
+
+    expect(tracked).toEqual([
+      { name: 'login_page_viewed' },
+      { name: 'captcha_failed' },
+      { name: 'sms_requested' },
+      { name: 'sms_verified', props: { flow: 'login' } },
+    ])
+  })
+
+  it('reports a password sign-in on its own and not as a verified code', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ data: { ok: true } })))
+    render(<LoginPanel onSignedIn={onSignedIn} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '用密码登录' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '手机号' }), { target: { value: '13800138000' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'Abc12345' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
+
+    expect(trackedNames()).toEqual(['login_page_viewed', 'password_login_succeeded'])
+  })
+
+  it('reports the code verified on the sign-in page, the move to sign-up, a failed and then a successful sign-up', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json({ error: '手机号码未注册', code: 10071 }, 400))
+      .mockResolvedValueOnce(json({ error: '邀请码无效', code: 10211 }, 400))
+      .mockResolvedValueOnce(json({ data: { ok: true } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LoginPanel onSignedIn={onSignedIn} />)
+
+    fillPhoneAndCode()
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('这个手机号还没有注册')
+    expect(tracked.slice(1)).toEqual([
+      { name: 'sms_verified', props: { flow: 'login_unregistered' } },
+      { name: 'registration_started_from_sms' },
+    ])
+
+    fireEvent.change(screen.getByLabelText('设置密码'), { target: { value: 'Abc12345' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '邀请码' }), { target: { value: 'WRONG123' } })
+    fireEvent.click(screen.getByRole('button', { name: '注册' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('邀请码无效')
+    expect(tracked.at(-1)).toEqual({ name: 'registration_failed', props: { reason_code: '10211' } })
+
+    fireEvent.change(screen.getByRole('textbox', { name: '邀请码' }), { target: { value: 'RIGHT123' } })
+    fireEvent.click(screen.getByRole('button', { name: '注册' }))
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
+    expect(tracked.slice(-2)).toEqual([
+      { name: 'sms_verified', props: { flow: 'register' } },
+      { name: 'registration_succeeded' },
+    ])
+    // 事件里不带手机号、验证码、密码或邀请码。
+    expect(JSON.stringify(tracked)).not.toMatch(/13800138000|123456|Abc12345|RIGHT123|WRONG123/)
+  })
+
+  it('reports a successful sign-up straight from an invite link', async () => {
+    const fetchMock = vi.fn(async () => json({ data: { ok: true } }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LoginPanel onSignedIn={onSignedIn} initialInviteCode="INVITE88" />)
+
+    fillPhoneAndCode()
+    fireEvent.change(screen.getByLabelText('设置密码'), { target: { value: 'Abc12345' } })
+    fireEvent.click(screen.getByRole('button', { name: '注册' }))
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
+
+    expect(bodyOf(fetchMock.mock.calls[0] as unknown[])).toMatchObject({ inviteCode: 'INVITE88' })
+    expect(trackedNames()).toEqual(['login_page_viewed', 'sms_verified', 'registration_succeeded'])
   })
 
   it('rejects a malformed phone number without calling the server', () => {
