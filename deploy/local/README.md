@@ -7,7 +7,7 @@
 | 组件 | 地址 | 启动方式 |
 |---|---|---|
 | MySQL、Redis | 127.0.0.1:3306、127.0.0.1:6379 | `docker compose -f deploy/local/docker-compose.yml up -d` |
-| manager-api | http://127.0.0.1:8002/zixuan | 在 `server/main/manager-api` 下 `mvn -q -DskipTests package` 后 `ZIXUAN_SMS_LOG_CODES=true ZIXUAN_SMS_FIXED_CODE=000000 java -jar target/zixuan-manager-api.jar` |
+| manager-api | http://127.0.0.1:8002/zixuan | 在 `server/main/manager-api` 下 `mvn -q -DskipTests package` 后执行 `SPRING_PROFILES_ACTIVE=dev ZIXUAN_SMS_LOG_CODES=true ZIXUAN_SMS_FIXED_CODE=000000 java -jar target/zixuan-manager-api.jar` |
 | zixuan-server | ws://127.0.0.1:8000/zixuan/v1/ 和 http://127.0.0.1:8003 | 在 `server/main/zixuan-server` 下 `PYTHONPATH=<仓库根目录> <仓库根目录>/.venv310/bin/python app.py` |
 | companion-console | http://localhost:8001 | 在 `server/main/companion-console` 下 `npm run dev` |
 | companion-web | http://localhost:8010 | 在 `server/main/companion-web` 下 `npm run dev` |
@@ -17,7 +17,7 @@ MQTT 网关只服务实体设备，网页端调试不需要启动。
 ## 首次准备
 
 1. 启动 MySQL 和 Redis。Docker Hub 拉不动时，在 `deploy/local/.env` 里设置 `ZIXUAN_LOCAL_MYSQL_IMAGE` 和 `ZIXUAN_LOCAL_REDIS_IMAGE`，指向本机已有或镜像站的 MySQL 8.x、Redis 6 以上镜像。这个文件不进版本库。
-2. 启动 manager-api。它使用 `application-dev.yml` 里的本机账号，并在首次启动时自动建表。
+2. 启动 manager-api。开发环境必须显式设置 `SPRING_PROFILES_ACTIVE=dev`，它使用 `application-dev.yml` 里的本机账号，并在首次启动时自动建表。仓库默认 profile 是 prod，避免正式部署误用开发日志和默认数据库凭据。
 3. 写入本机服务地址并清掉缓存。全新数据库里 `server.websocket` 等参数是字符串 `null`，zixuan-server 会因此拒绝启动：
 
    ```bash

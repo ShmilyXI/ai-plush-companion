@@ -15,7 +15,7 @@ server:
 spring:
   # 环境 dev|test|prod
   profiles:
-    active: dev
+    active: ${SPRING_PROFILES_ACTIVE:prod}
   messages:
     encoding: UTF-8
     basename: i18n/messages
