@@ -42,6 +42,32 @@
 | `reply_replayed` | 长按某条回复选“朗读”，用本地留着的语音再播一遍 |
 | `reply_read` | 长按某条回复选“朗读”，这条回复本地没有语音，请服务端再合成 |
 | `history_cleared` | 清空了对话记录 |
+| `app_opened` | 打开页面或从后台回到页面。属性：`role_id` 当前角色，`hours_since_last_conversation` 距所有角色里最近一轮对话的小时数（没聊过时不带），`from` 链接里的 `?from=` |
+| `page_hidden` | 离开页面（切到后台或关闭）。属性：`duration_seconds` 从最近一次 `app_opened` 算起的停留秒数。`visibilitychange` 和 `pagehide` 一起来时只报一次 |
+| `turn_retried` | 点了失败提示里的“重发”。属性：`with_image` 是否带图 |
+| `password_login_succeeded` | 用密码登录成功 |
+
+### 登录前的事件
+
+登录页上报下面这些事件，用来算注册转化：
+
+| 事件 | 含义 |
+|---|---|
+| `login_page_viewed` | 看到登录页。从带邀请码的链接打开时属性 `invite` 为 true |
+| `sms_requested` | 短信验证码发出去了 |
+| `captcha_failed` | 图形验证码输错 |
+| `sms_verified` | 短信验证码验证通过。属性 `flow`：`login` 老用户验证码登录，`login_unregistered` 在登录页验证通过后转去注册，`register` 直接注册成功 |
+| `registration_started_from_sms` | 在登录页验证通过后被转去注册 |
+| `registration_failed` | 注册失败，属性 `reason_code` 是 manager-api 的错误码（例如邀请码无效） |
+| `registration_succeeded` | 注册成功 |
+
+每个事件都带一个 `visitor_id`：浏览器第一次上报时随机生成、存在本地，不含任何个人信息。登录前后的事件靠它接起来，所以能按人算“看到登录页 → 请求短信 → 验证通过 → 注册成功”，见 `docs/trial-metrics.sql`。
+
+还没登录时，网页服务把事件转到 `POST /app/v1/events/anonymous`，记在 `user_id = 0` 上。这个入口只收上表里的事件名，每小时每个访客标识最多 60 条、每个来源地址最多 600 条、全站合计最多 2000 条，超出的丢弃，并在 manager-api 日志里打一条警告（每分钟最多一条，不含地址和标识）。全站合计这一层不依赖浏览器能写的任何东西，来源地址被伪造、访客标识随便换也绕不过去。
+
+来源地址由网页服务从 `X-Forwarded-For` 里取：从右往左跳过内网地址，取第一个外网地址，也就是我们自己的反向代理追加的那一个。这要求公网入口的 Nginx 用 `$remote_addr` 覆盖或用 `$proxy_add_x_forwarded_for` 追加这个头；只设 `X-Real-IP`、原样透传浏览器的 `X-Forwarded-For` 时，来源地址仍然可以伪造。短信发送的来源地址限制用的是同一个值。
+
+用户 0 不是一个人：管理台事件统计里的“人数”只数真实用户，留存和活跃只读用量表，并且排除了用户 0。
 
 事件攒够 20 条或等 2 秒后成批发送，页面关闭时用 `sendBeacon` 发出剩下的。上报失败不重试，也不影响任何功能。
 
@@ -53,7 +79,6 @@
 
 ## 尚未处理
 
-- 没有登录前的数据：有多少人打开了页面、有多少人请求了验证码但没有登录。
 - 没有按角色、按输入方式拆分的留存。
 - 没有语音合成耗时和端到端的“听到声音”耗时。
 - 数据量大了以后，留存和分位数应该改成定时汇总，而不是每次打开页面现算。
