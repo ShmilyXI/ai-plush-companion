@@ -22,10 +22,28 @@ interface AppTokens {
   refreshExpiresIn: number
 }
 
-/** 浏览器的来源地址。manager-api 按来源地址限制短信发送频率，不转发的话所有用户会共用本服务的地址。 */
+/** 内网、本机和链路本地地址：这些是我们自己的代理，不是访客。 */
+function internalAddress(address: string) {
+  const value = address.toLowerCase()
+  if (value === '::1' || value.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(value)) return true
+  const v4 = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(value)
+  if (!v4) return false
+  const [a, b] = [Number(v4[1]), Number(v4[2])]
+  return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+}
+
+/**
+ * 浏览器的来源地址。manager-api 按来源地址限制短信发送和匿名事件的频率，不转发的话所有用户会共用本服务的地址。
+ *
+ * X-Forwarded-For 最前面几个值是浏览器自己能写的，最后面是我们自己的反向代理追加的。所以从右往左找，
+ * 跳过内网代理，取第一个外网地址：反向代理用 $remote_addr 覆盖或用 $proxy_add_x_forwarded_for 追加时都拿到真实地址，
+ * 浏览器在前面伪造的值不起作用。
+ */
 async function clientAddress() {
   const incoming = await headers()
-  const forwarded = incoming.get('x-forwarded-for')?.split(',')[0]?.trim()
+  const hops = (incoming.get('x-forwarded-for') || '').split(',').map((item) => item.trim()).filter(Boolean)
+  const forwarded = [...hops].reverse().find((item) => !internalAddress(item)) ?? hops[hops.length - 1]
   return forwarded || incoming.get('x-real-ip')?.trim() || ''
 }
 

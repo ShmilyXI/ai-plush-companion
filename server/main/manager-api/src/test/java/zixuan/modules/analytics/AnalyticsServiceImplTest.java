@@ -29,6 +29,7 @@ import zixuan.modules.analytics.dao.AnalyticsDao.LatencyRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.SignupRow;
 import zixuan.modules.analytics.dto.ClientEventsDTO;
 import zixuan.modules.analytics.service.impl.AnalyticsServiceImpl;
+import zixuan.common.redis.RedisKeys;
 import zixuan.common.redis.RedisUtils;
 
 class AnalyticsServiceImplTest {
@@ -37,21 +38,116 @@ class AnalyticsServiceImplTest {
     private final RedisUtils redis = mock(RedisUtils.class);
     private final AnalyticsServiceImpl service = new AnalyticsServiceImpl(dao, redis);
 
-    @Test
-    void anonymousEventsApplyWhitelistVisitorValidationAndPerEventLimit() {
-        when(redis.get(any())).thenReturn(null);
-        ClientEventsDTO dto = events(event("login_page_viewed", Map.of("visitor_id", "visitor_1234567890")),
-                event("page_view", Map.of("visitor_id", "visitor_1234567890")));
-        assertEquals(1, service.recordAnonymousEvents("127.0.0.1", dto));
-        verify(dao).insertEvent(any(LocalDate.class), eq(0L), eq("login_page_viewed"), any());
-        verify(dao, never()).insertEvent(any(), eq(0L), eq("page_view"), any());
+    private static final String VISITOR = "visitor_1234567890";
+    private static final String IP = "203.0.113.9";
+    private final String globalKey = RedisKeys.getAnonymousClientEventGlobalKey();
+    private final String ipKey = RedisKeys.getAnonymousClientEventIpKey(IP);
+    private final String visitorKey = RedisKeys.getAnonymousClientEventVisitorKey(VISITOR);
+
+    private ClientEventsDTO.Item anonymous(String name, String visitorId) {
+        return event(name, Map.of("visitor_id", visitorId));
     }
 
     @Test
-    void anonymousEventsStopAtVisitorLimitAndRejectBadVisitorKey() {
-        when(redis.get(any())).thenReturn(60L);
-        assertEquals(0, service.recordAnonymousEvents("127.0.0.1", events(event("login_page_viewed", Map.of("visitor_id", "bad")))));
-        verify(dao, never()).insertEvent(any(), eq(0L), any(), any());
+    void anonymousEventsKeepOnlyTheSignInFunnelAndCountEveryEventInEveryBucket() {
+        ClientEventsDTO dto = events(anonymous("login_page_viewed", VISITOR), anonymous("page_view", VISITOR),
+                anonymous("app_opened", VISITOR), anonymous("sms_requested", VISITOR));
+
+        assertEquals(2, service.recordAnonymousEvents(IP, dto));
+
+        verify(dao).insertEvent(any(LocalDate.class), eq(0L), eq("login_page_viewed"), any());
+        verify(dao).insertEvent(any(LocalDate.class), eq(0L), eq("sms_requested"), any());
+        // 不在白名单里的，包括只有登录后才会报的 app_opened，一律不记。
+        verify(dao, never()).insertEvent(any(), eq(0L), eq("page_view"), any());
+        verify(dao, never()).insertEvent(any(), eq(0L), eq("app_opened"), any());
+        for (String key : List.of(globalKey, ipKey, visitorKey)) {
+            verify(redis, times(2)).increment(key, 3600L);
+        }
+    }
+
+    @Test
+    void anonymousEventsStopAtTheAddressLimitEvenForANewVisitor() {
+        when(redis.get(ipKey)).thenReturn(600L);
+
+        assertEquals(0, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", VISITOR))));
+
+        verify(dao, never()).insertEvent(any(), any(), any(), any());
+    }
+
+    @Test
+    void anonymousEventsStopAtTheVisitorLimitEvenFromAFreshAddress() {
+        when(redis.get(visitorKey)).thenReturn("60");
+
+        assertEquals(0, service.recordAnonymousEvents("198.51.100.7", events(anonymous("login_page_viewed", VISITOR))));
+
+        verify(dao, never()).insertEvent(any(), any(), any(), any());
+    }
+
+    @Test
+    void anonymousEventsStopAtTheSiteWideLimitWhateverTheAddressAndVisitor() {
+        // 伪造来源地址、随便换访客标识也绕不过全站合计。
+        when(redis.get(globalKey)).thenReturn(2000L);
+
+        assertEquals(0, service.recordAnonymousEvents("198.51.100.7",
+                events(anonymous("login_page_viewed", "another_visitor_0001"))));
+
+        verify(dao, never()).insertEvent(any(), any(), any(), any());
+    }
+
+    @Test
+    void anonymousEventsRecordOnlyWhatIsLeftOfTheTightestLimit() {
+        when(redis.get(visitorKey)).thenReturn(58L);
+
+        assertEquals(2, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", VISITOR),
+                anonymous("sms_requested", VISITOR), anonymous("captcha_failed", VISITOR), anonymous("sms_requested", VISITOR))));
+
+        verify(dao, times(2)).insertEvent(any(), eq(0L), any(), any());
+    }
+
+    @Test
+    void anonymousEventsWithoutAUsableVisitorIdShareOneBucket() {
+        String shared = RedisKeys.getAnonymousClientEventVisitorKey("unknown");
+        // 太短、带非法字符的都不进 Redis 的键，落到共用的 unknown 桶。
+        assertEquals(1, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", "bad"))));
+        assertEquals(1, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", "x:y{z}*".repeat(4)))));
+        assertEquals(1, service.recordAnonymousEvents(IP, events(event("login_page_viewed", null))));
+        verify(redis, times(3)).increment(shared, 3600L);
+        verify(redis, never()).increment(RedisKeys.getAnonymousClientEventVisitorKey("bad"), 3600L);
+
+        // 共用桶满了，没有标识的请求都不再记；有标识的访客不受影响。
+        when(redis.get(shared)).thenReturn(60L);
+        assertEquals(0, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", "bad"))));
+        assertEquals(1, service.recordAnonymousEvents(IP, events(anonymous("login_page_viewed", VISITOR))));
+        // 没有来源地址时也有一个确定的桶。
+        assertEquals(1, service.recordAnonymousEvents(null, events(anonymous("sms_requested", VISITOR))));
+        verify(redis).increment(RedisKeys.getAnonymousClientEventIpKey("unknown"), 3600L);
+    }
+
+    @Test
+    void signedInEventsAcceptTheNamesAddedForTheTrial() {
+        Map<String, Object> opened = new LinkedHashMap<>();
+        opened.put("visitor_id", "0f8e7d6c-5b4a-4321-9876-543210fedcba");
+        opened.put("role_id", "a".repeat(32));
+        opened.put("hours_since_last_conversation", 26.5);
+        opened.put("from", "reminder");
+
+        int recorded = service.recordEvents(9L, events(event("app_opened", opened),
+                event("page_hidden", Map.of("duration_seconds", 95)),
+                event("password_login_succeeded", null), event("registration_succeeded", null),
+                event("sms_verified", Map.of("flow", "register")), event("turn_retried", Map.of("with_image", true)),
+                // 事件名最长 40 个字符，表里的列也是 40。
+                event("a".repeat(41), null)));
+
+        assertEquals(6, recorded);
+        ArgumentCaptor<String> stored = ArgumentCaptor.forClass(String.class);
+        verify(dao).insertEvent(any(LocalDate.class), eq(9L), eq("app_opened"), stored.capture());
+        assertEquals(true, stored.getValue().contains("\"hours_since_last_conversation\":26.5"));
+        assertEquals(true, stored.getValue().contains("\"visitor_id\":\"0f8e7d6c-5b4a-4321-9876-543210fedcba\""));
+        assertEquals(true, stored.getValue().contains("\"from\":\"reminder\""));
+        verify(dao).insertEvent(any(LocalDate.class), eq(9L), eq("page_hidden"), eq("{\"duration_seconds\":95}"));
+        verify(dao).insertEvent(any(LocalDate.class), eq(9L), eq("password_login_succeeded"), isNull());
+        verify(dao).insertEvent(any(LocalDate.class), eq(9L), eq("registration_succeeded"), isNull());
+        verify(dao, never()).insertEvent(any(), any(), eq("a".repeat(41)), any());
     }
 
     @Test

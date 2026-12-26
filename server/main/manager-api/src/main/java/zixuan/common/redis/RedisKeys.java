@@ -166,6 +166,11 @@ public class RedisKeys {
         return PREFIX + "analytics:anonymous-event-ip:" + ip;
     }
 
+    /** 登录前事件全站每小时的条数。 */
+    public static String getAnonymousClientEventGlobalKey() {
+        return PREFIX + "analytics:anonymous-event-global";
+    }
+
     public static String getAnonymousClientEventVisitorKey(String visitorId) {
         return PREFIX + "analytics:anonymous-event-visitor:" + visitorId;
     }

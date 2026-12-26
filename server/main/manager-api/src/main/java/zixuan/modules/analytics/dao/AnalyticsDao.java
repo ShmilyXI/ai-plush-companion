@@ -36,7 +36,8 @@ public interface AnalyticsDao {
             + "WHERE usage_date >= #{since} AND first_text_ms IS NOT NULL AND input_mode <> 'opening'")
     List<LatencyRow> firstTextTimes(@Param("since") LocalDate since);
 
-    @Select("SELECT event_date AS day, name, COUNT(*) AS total, COUNT(DISTINCT user_id) AS users "
+    /** 登录前的事件记在用户 0 上，users 只数真实用户，不把用户 0 算成一个人。 */
+    @Select("SELECT event_date AS day, name, COUNT(*) AS total, COUNT(DISTINCT NULLIF(user_id, 0)) AS users "
             + "FROM ai_client_event WHERE event_date >= #{since} GROUP BY event_date, name "
             + "ORDER BY event_date DESC, total DESC")
     List<EventCountRow> eventCounts(@Param("since") LocalDate since);
