@@ -19,4 +19,4 @@
 
 12356 号码核实结论是正确。新华网报道了全国统一心理援助热线 12356 的启用和心理咨询、情绪疏导、危机干预用途，国家卫生健康委英文站也报道了 12356 热线作为公共心理援助服务。代码无需修改。出处见 [新华网 2025-01-07](https://www.news.cn/politics/20250107/cd7d265f2b4e46409e5b3b290e6840b4/c.html)、[新华网 2025-05-08](https://www.news.cn/politics/20250508/b45e439c15bb4732858ad5c7640e9ba9/c.html)、[国家卫生健康委 2025-02-14](https://en.nhc.gov.cn/2025-02/14/c_86389.htm)。
 
-本机 zixuan_esp32_server 只读聚合查询结果：豆包 SeedTTS 2.0 模型已启用，9 个迁移目标音色中只有 5 个存在，缺少 TTS_DoubaoSeedTTS2_06、TTS_DoubaoSeedTTS2_08、TTS_DoubaoSeedTTS2_10、TTS_DoubaoSeedTTS2_12。迁移会按设计静默跳过这些记录，部署前需先补齐音色数据并重新执行迁移，或者调整目标映射。
+本机 zixuan_esp32_server 只读聚合查询结果：豆包 SeedTTS 2.0 模型已启用，9 个迁移目标音色全部存在。仓库种子 202611241710.sql 使用无前导零的 06、08、10、12 ID，本次映射与种子和本机库一致。

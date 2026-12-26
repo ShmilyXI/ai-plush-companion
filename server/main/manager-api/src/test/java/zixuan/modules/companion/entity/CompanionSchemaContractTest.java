@@ -102,6 +102,11 @@ class CompanionSchemaContractTest {
         String sql = resource("/db/changelog/202612261200.sql");
         String rollbackSql = resource("/db/changelog/202612261200-rollback.sql");
         String master = resource("/db/changelog/db.changelog-master.yaml");
+        String newPrompt = CompanionPresetRoles.ZIXUAN.systemPrompt();
+        String shortReplyRule = "用户只回“嗯”“还好”这类很短的一句时，轻松接一句或分享一件自己的小事，不沉默收尾，也不要把每轮都变成追问。";
+        String oldPrompt = newPrompt.replace(shortReplyRule, "");
+        String sqlNewPrompt = sqlLiteral(newPrompt);
+        String sqlOldPrompt = sqlLiteral(oldPrompt);
         assertTrue(master.contains("id: 202612261200"));
         assertTrue(master.contains("path: classpath:db/changelog/202612261200.sql"));
         assertTrue(master.contains("path: classpath:db/changelog/202612261200-rollback.sql"));
@@ -112,10 +117,12 @@ class CompanionSchemaContractTest {
         assertTrue(sql.contains("TTS_DoubaoSeedTTS2_026"));
         assertTrue(rollbackSql.contains("SET `tts_model_id` = 'TTS_EdgeTTS'"));
         assertTrue(rollbackSql.contains("TTS_EdgeTTS0012"));
-        assertTrue(sql.contains("agent_code` = 'zixuan-companion'"));
-        assertTrue(sql.contains("companion_template_id` = 'template-zixuan'"));
-        assertTrue(sql.contains("用户只回“嗯”“还好”这类很短的一句时"));
-        assertTrue(rollbackSql.contains("REPLACE(`system_prompt`"));
+        assertTrue(sql.contains("SET `system_prompt` = " + sqlNewPrompt));
+        assertTrue(sql.contains("WHERE `agent_code` = 'zixuan-companion'\n  AND `system_prompt` = " + sqlOldPrompt));
+        assertTrue(sql.contains("WHERE `companion_template_id` = 'template-zixuan'\n  AND `system_prompt` = " + sqlOldPrompt));
+        assertTrue(rollbackSql.contains("SET `system_prompt` = " + sqlOldPrompt));
+        assertTrue(rollbackSql.contains("WHERE `agent_code` = 'zixuan-companion'\n  AND `system_prompt` = " + sqlNewPrompt));
+        assertTrue(rollbackSql.contains("WHERE `companion_template_id` = 'template-zixuan'\n  AND `system_prompt` = " + sqlNewPrompt));
     }
 
     @Test
@@ -627,6 +634,10 @@ class CompanionSchemaContractTest {
         }
         assertTrue(sql.indexOf(orange) < sql.indexOf(current), "forward replaces the orange opening with the current one");
         assertTrue(rollbackSql.indexOf(current) < rollbackSql.indexOf(orange), "rollback puts the orange opening back");
+    }
+
+    private static String sqlLiteral(String value) {
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n") + "'";
     }
 
     private static String resource(String path) throws IOException {
