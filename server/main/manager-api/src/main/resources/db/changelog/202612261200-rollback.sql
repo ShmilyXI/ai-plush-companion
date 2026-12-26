@@ -15,6 +15,16 @@ WHERE `agent_code` IN ('zixuan-companion', 'ache-companion', 'xiaoman-companion'
   AND `tts_model_id` = 'TTS_DoubaoSeedTTS2'
   AND `tts_voice_id` IN ('TTS_DoubaoSeedTTS2_006', 'TTS_DoubaoSeedTTS2_019', 'TTS_DoubaoSeedTTS2_008', 'TTS_DoubaoSeedTTS2_027', 'TTS_DoubaoSeedTTS2_010', 'TTS_DoubaoSeedTTS2_012', 'TTS_DoubaoSeedTTS2_036', 'TTS_DoubaoSeedTTS2_032', 'TTS_DoubaoSeedTTS2_026');
 
+-- 回滚本次追加的紫萱短回复规则，不触碰其余提示词内容。
+UPDATE `ai_agent_template`
+SET `system_prompt` = REPLACE(`system_prompt`, '\n用户只回“嗯”“还好”这类很短的一句时，轻松接一句或分享一件自己的小事，不沉默收尾，也不要把每轮都变成追问。', '')
+WHERE `agent_code` = 'zixuan-companion'
+  AND INSTR(`system_prompt`, '用户只回“嗯”“还好”这类很短的一句时') > 0;
+UPDATE `ai_agent`
+SET `system_prompt` = REPLACE(`system_prompt`, '\n用户只回“嗯”“还好”这类很短的一句时，轻松接一句或分享一件自己的小事，不沉默收尾，也不要把每轮都变成追问。', '')
+WHERE `companion_template_id` = 'template-zixuan'
+  AND INSTR(`system_prompt`, '用户只回“嗯”“还好”这类很短的一句时') > 0;
+
 UPDATE `ai_agent`
 SET `tts_model_id` = 'TTS_EdgeTTS', `tts_voice_id` = CASE `companion_template_id`
     WHEN 'template-zixuan' THEN 'TTS_EdgeTTS0001'

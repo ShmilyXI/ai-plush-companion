@@ -30,6 +30,18 @@ WHERE `agent_code` IN ('zixuan-companion', 'ache-companion', 'xiaoman-companion'
         WHEN 'maple-companion' THEN 'TTS_DoubaoSeedTTS2_026'
     END AND `tts_model_id` = 'TTS_DoubaoSeedTTS2');
 
+-- 同步仍保留紫萱 v2 默认提示词的模板和角色。只追加这次新增的短回复规则，改过人设的记录不匹配。
+UPDATE `ai_agent_template`
+SET `system_prompt` = CONCAT(`system_prompt`, '\n用户只回“嗯”“还好”这类很短的一句时，轻松接一句或分享一件自己的小事，不沉默收尾，也不要把每轮都变成追问。')
+WHERE `agent_code` = 'zixuan-companion'
+  AND INSTR(`system_prompt`, '你像下班后陪朋友在安静客厅里并排坐着的人。') > 0
+  AND INSTR(`system_prompt`, '用户只回“嗯”“还好”这类很短的一句时') = 0;
+UPDATE `ai_agent`
+SET `system_prompt` = CONCAT(`system_prompt`, '\n用户只回“嗯”“还好”这类很短的一句时，轻松接一句或分享一件自己的小事，不沉默收尾，也不要把每轮都变成追问。')
+WHERE `companion_template_id` = 'template-zixuan'
+  AND INSTR(`system_prompt`, '你像下班后陪朋友在安静客厅里并排坐着的人。') > 0
+  AND INSTR(`system_prompt`, '用户只回“嗯”“还好”这类很短的一句时') = 0;
+
 UPDATE `ai_agent`
 SET `tts_model_id` = 'TTS_DoubaoSeedTTS2',
     `tts_voice_id` = CASE `companion_template_id`

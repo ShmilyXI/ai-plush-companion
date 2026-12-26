@@ -112,6 +112,10 @@ class CompanionSchemaContractTest {
         assertTrue(sql.contains("TTS_DoubaoSeedTTS2_026"));
         assertTrue(rollbackSql.contains("SET `tts_model_id` = 'TTS_EdgeTTS'"));
         assertTrue(rollbackSql.contains("TTS_EdgeTTS0012"));
+        assertTrue(sql.contains("agent_code` = 'zixuan-companion'"));
+        assertTrue(sql.contains("companion_template_id` = 'template-zixuan'"));
+        assertTrue(sql.contains("用户只回“嗯”“还好”这类很短的一句时"));
+        assertTrue(rollbackSql.contains("REPLACE(`system_prompt`"));
     }
 
     @Test
