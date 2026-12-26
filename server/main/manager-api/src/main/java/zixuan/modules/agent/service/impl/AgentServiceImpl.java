@@ -317,6 +317,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
         // 获取智能体最近的最后连接时长
         dto.setLastConnectedAt(deviceService.getLatestLastConnectionTime(agent.getId()));
+        dto.setLastConversationAt(agentDao.getLastConversationAt(agent.getUserId(), agent.getId()));
 
         // 获取设备数量
         dto.setDeviceCount(getDeviceCountByAgentId(agent.getId()));

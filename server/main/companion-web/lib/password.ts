@@ -1,11 +1,11 @@
 import { sm2 } from 'sm-crypto'
 
-/** 注册时的密码规则，和 manager-api 一致：8 到 32 位，同时有大写字母、小写字母和数字。 */
-export const PASSWORD_RULE = '8 到 32 位，同时包含大写字母、小写字母和数字'
+/** 注册时的密码规则，和 manager-api 一致：8 到 32 位，同时有字母和数字。 */
+export const PASSWORD_RULE = '8 到 32 位，同时包含字母和数字'
 
 export function passwordProblem(password: string) {
   if (password.length < 8 || password.length > 32) return `密码需要${PASSWORD_RULE}`
-  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password)) return `密码需要${PASSWORD_RULE}`
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return `密码需要${PASSWORD_RULE}`
   return ''
 }
 

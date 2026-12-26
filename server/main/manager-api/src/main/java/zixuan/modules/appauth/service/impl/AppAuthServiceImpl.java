@@ -63,13 +63,12 @@ public class AppAuthServiceImpl implements AppAuthService {
     static final int AVATAR_MAX_CHARS = 300_000;
 
     /** 注册时设置的密码：8 到 32 位，同时有大写字母、小写字母和数字。 */
-    static final String PASSWORD_RULE = "密码需要 8 到 32 位，同时包含大写字母、小写字母和数字";
+    static final String PASSWORD_RULE = "密码需要 8 到 32 位，同时包含字母和数字";
     static final String NO_PASSWORD_YET = "这个账号还没有设置密码，请用验证码登录";
 
     static boolean acceptablePassword(String password) {
         return password != null && password.length() >= 8 && password.length() <= 32
-                && password.chars().anyMatch(Character::isUpperCase)
-                && password.chars().anyMatch(Character::isLowerCase)
+                && password.chars().anyMatch(value -> (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z'))
                 && password.chars().anyMatch(Character::isDigit);
     }
 

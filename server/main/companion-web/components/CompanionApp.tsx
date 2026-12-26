@@ -25,6 +25,7 @@ import { track } from '../lib/track'
 import { createVoiceActivity } from '../lib/voiceActivity'
 import { NUDGE_DELAYS_MS, readProactive } from '../lib/companionMode'
 import { parseReplyEmotion, type ReplyEmotion } from '../lib/mowa'
+import { latestConversationAt, selectInitialAgent, withoutFailedTurn } from '../lib/trial-flow'
 
 /**
  * 管理台的地址。管理台把网页端嵌在自己页面里时，只接受从这些地址发来的登录交接。
@@ -59,6 +60,18 @@ interface ChatMessage {
   /** 什么时候说的（毫秒）。用来在对话里按天分隔。 */
   at?: number
 }
+
+/** 打字发出去、还没有结果的一句话。turnId 在服务端开始这一轮时才知道。 */
+interface SentText {
+  requestId: string
+  message: ChatMessage
+  text: string
+  images: string[]
+  turnId: string | null
+}
+
+/** 没发出去、可以重发的一句话。 */
+type FailedTurn = Pick<SentText, 'message' | 'text' | 'images' | 'turnId'>
 
 /** 一次往上翻读多少轮。和 /api/history 每页的条数一致。 */
 const HISTORY_PAGE = 30
@@ -173,6 +186,10 @@ export default function CompanionApp() {
   const [speaking, setSpeaking] = useState(false)
   const [partial, setPartial] = useState('')
   const [error, setError] = useState('')
+  // 没发出去的那句话，用来显示“重发”。只有用户自己打字（或带图）发的、服务端说可以重试的才有。
+  const [failedTurn, setFailedTurn] = useState<FailedTurn | null>(null)
+  // 最近一句打字发出的话：请求编号、轮次编号和原文原图。失败时据此判断失败的是不是这一句。
+  const textTurnRef = useRef<SentText | null>(null)
   const clientRef = useRef<ReturnType<typeof createRealtimeClient> | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
@@ -209,7 +226,7 @@ export default function CompanionApp() {
   const renewPendingRef = useRef(false)        // 需要换新会话，但要等当前这一轮说完
   const turnActiveRef = useRef(false)
   const turnsInSessionRef = useRef(0)
-  const pendingTextRef = useRef<{ text: string; images: string[] } | null>(null)
+  const pendingTextRef = useRef<{ requestId: string; text: string; images: string[] } | null>(null)
   /** 这次进入页面（或换了角色）之后，还没有请角色先开口。连上后请求一次，用户自己先说了话就不再请求。 */
   const openingPendingRef = useRef(false)
   /** 已经为哪一轮新建了回复消息。 */
@@ -232,6 +249,11 @@ export default function CompanionApp() {
   const [figureOpen, setFigureOpen] = useState(false)
   // 跟着通话开关在渲染时就改，不放进 effect：通话栏和站出来的角色在同一帧出现，不会先闪一下角落里的桌宠。
   const [figureFollowsLive, setFigureFollowsLive] = useState(live)
+  const [inviteCode, setInviteCode] = useState('')
+  // 这次停留从什么时候开始，以及是否已经报过 app_opened、还没报 page_hidden。
+  const visitStartedAtRef = useRef<number>(Date.now())
+  const visitOpenRef = useRef(false)
+  const lastConversationAtRef = useRef<number | null>(null)
   if (figureFollowsLive !== live) { setFigureFollowsLive(live); setFigureOpen(live) }
   // 顶栏的开关把角色整个藏起来：没有桌宠，通话时也不站出来，只剩底部的通话栏。放大缩小还是点角色自己。
   const [figureHidden, setFigureHidden] = useState(false)
@@ -255,6 +277,8 @@ export default function CompanionApp() {
   liveRef.current = live
 
   const fail = useCallback((reason: unknown) => {
+    // 换成别的错误提示后，之前那句的“重发”不再挂在它旁边。
+    setFailedTurn(null)
     // 运行时的错误事件给的是字符串，不是 Error 对象，也要原样显示出来。
     if (reason instanceof Error) setError(reason.message)
     else if (typeof reason === 'string' && reason.trim()) setError(reason.trim())
@@ -282,7 +306,14 @@ export default function CompanionApp() {
       setOutfit(name, loadSavedOutfit(item.id))
     }
     setAgents(available)
-    setAgentId((current) => available.some((item) => item.id === current) ? current : available[0]?.id || '')
+    lastConversationAtRef.current = latestConversationAt(available)
+    setAgentId((current) => {
+      try {
+        const saved = window.localStorage.getItem('companion:last-agent')
+        return selectInitialAgent(available, current, saved)
+      } catch { /* 本地存储不可用时按服务端列表顺序 */ }
+      return selectInitialAgent(available, current, null)
+    })
     setAgentsLoaded(true)
   }, [])
 
@@ -298,7 +329,9 @@ export default function CompanionApp() {
     let active = true
     // 不知道嵌着自己的是哪个地址的管理台，每个都发一遍；地址不对的浏览器会直接丢掉。
     if (window.parent !== window) for (const origin of consoleOrigins) window.parent.postMessage({ type: 'companion.ready' }, origin)
-    const queryCode = new URLSearchParams(window.location.search).get('code')
+    const params = new URLSearchParams(window.location.search)
+    const queryCode = params.get('code')
+    setInviteCode(params.get('invite') || params.get('inviteCode') || '')
     if (queryCode) {
       // 登录码只能用一次。开发模式下这个副作用会执行两遍，第二遍不能再拿同一个码去换。
       if (exchangedCodeRef.current !== queryCode) {
@@ -322,6 +355,39 @@ export default function CompanionApp() {
     window.addEventListener('message', onMessage)
     return () => { active = false; window.removeEventListener('message', onMessage) }
   }, [exchange, fail])
+
+  // 每次打开或回到页面报一次 app_opened，每次离开报一次 page_hidden（带这次停留了多久）。
+  // visibilitychange 和 pagehide 在关页面时常常一起来，只算一次；切角色不算重新打开。
+  useEffect(() => {
+    if (!authenticated || !agentsLoaded) return
+    const source = new URLSearchParams(window.location.search).get('from') || undefined
+    const hidden = () => {
+      if (!visitOpenRef.current) return
+      visitOpenRef.current = false
+      track('page_hidden', { duration_seconds: Math.max(0, Math.round((Date.now() - visitStartedAtRef.current) / 1000)) })
+    }
+    const opened = () => {
+      if (visitOpenRef.current) return
+      visitOpenRef.current = true
+      visitStartedAtRef.current = Date.now()
+      const last = lastConversationAtRef.current
+      const hours = last == null ? null : Math.round(Math.max(0, (Date.now() - last) / 3600000) * 100) / 100
+      track('app_opened', {
+        ...(agentIdRef.current ? { role_id: agentIdRef.current } : {}),
+        ...(hours == null ? {} : { hours_since_last_conversation: hours }),
+        ...(source ? { from: source } : {}),
+      })
+    }
+    const onVisibility = () => { if (document.visibilityState === 'hidden') hidden(); else opened() }
+    if (document.visibilityState !== 'hidden') opened()
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', hidden)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', hidden)
+      visitOpenRef.current = false
+    }
+  }, [authenticated, agentsLoaded])
 
   useEffect(() => {
     if (!authenticated) return
@@ -427,7 +493,7 @@ export default function CompanionApp() {
       const pending = pendingTextRef.current
       if (pending && clientRef.current) {
         pendingTextRef.current = null
-        try { clientRef.current.sendText(crypto.randomUUID(), pending.text, pending.images); setStatus('处理中'); setTurnPhase('waiting') } catch { pendingTextRef.current = pending }
+        try { clientRef.current.sendText(pending.requestId, pending.text, pending.images); setStatus('处理中'); setTurnPhase('waiting') } catch { pendingTextRef.current = pending }
       } else if (openingPendingRef.current && clientRef.current) {
         // 隔了一段时间再回来时，角色会先说一句话。重连和换会话不会再请求。
         openingPendingRef.current = false
@@ -458,6 +524,8 @@ export default function CompanionApp() {
       return
     }
     if (event.type === 'turn.started') {
+      const sent = textTurnRef.current
+      if (sent && event.turn_id && details.request_id === sent.requestId) sent.turnId = event.turn_id
       // 开始新的一轮时，正在朗读的旧回复停下。
       if (readingRef.current) { readingRef.current = null; stopPlayback() }
       assistantTurnRef.current = event.turn_id || null; turnActiveRef.current = true; setTurnPhase('waiting'); setReplyEmotion(null); return }
@@ -506,14 +574,30 @@ export default function CompanionApp() {
       return
     }
     if (event.type === 'session.expired') { setConnected(false); void startSessionRef.current(); return }
+    // 工具没取到数据只是这一轮里的一步，回复还会接着出来，不算这一轮失败。
+    if (event.type === 'tool.failed') return
     if (event.type === 'error' || event.type.endsWith('.failed')) {
       if (details.code === 'turn_quota_exceeded') { void startSessionRef.current(); return }
       if (details.code === 'daily_quota_exceeded') { stopForQuotaRef.current(); return }
       // 失败后这一轮已经结束，状态要回到可以继续对话，不能一直停在“处理中”。
       track('turn_failed', { code: typeof details.code === 'string' ? details.code : 'unknown' })
-      fail(details.message || details.code || '本轮失败'); setStatus('已连接'); setTurnPhase('none'); settleTurn(false); return
+      fail('这句话没发出去，请重试')
+      // 失败的是不是刚打字发出的那句：有轮次编号就按轮次对，还没开始就失败的按请求编号对。
+      // 语音那一轮、开场白或别的失败不给“重发”，免得把之前已经回答过的话再发一遍。
+      const sent = textTurnRef.current
+      const mine = sent != null && (event.turn_id
+        ? event.turn_id === sent.turnId
+        : sent.turnId == null || event.request_id === sent.requestId)
+      if (sent && mine) {
+        textTurnRef.current = null
+        if (details.retryable !== false) setFailedTurn({ message: sent.message, text: sent.text, images: sent.images, turnId: sent.turnId })
+      }
+      setStatus('已连接'); setTurnPhase('none'); settleTurn(false); return
     }
     if (event.type === 'turn.completed' || event.type === 'turn.cancelled' || event.type === 'turn.failed') {
+      if (event.turn_id && textTurnRef.current?.turnId === event.turn_id) textTurnRef.current = null
+      // 用户刚聊过一轮：之后切走再回来，“距上次对话”从这里算。角色自己开的口不算。
+      if (event.type === 'turn.completed' && !details.opening) lastConversationAtRef.current = Date.now()
       setStatus('已连接'); setTurnPhase('none'); settleTurn(event.type === 'turn.completed')
     }
   }, [fail, noteActivity, playback, settleTurn, stopPlayback])
@@ -618,7 +702,7 @@ export default function CompanionApp() {
   useEffect(() => {
     if (!authenticated || !agentId) return
     let active = true
-    setMessages([])
+    setMessages([]); setFailedTurn(null); textTurnRef.current = null
     oldestAtRef.current = null; hasOlderRef.current = false
     openingPendingRef.current = true
     managerJson<Array<{ text?: unknown; reply?: unknown; turn_id?: unknown; occurred_at?: unknown }>>(`/history?agentId=${encodeURIComponent(agentId)}`)
@@ -629,6 +713,12 @@ export default function CompanionApp() {
         hasOlderRef.current = items.length >= HISTORY_PAGE && oldestAtRef.current != null
         // 历史加载期间用户可能已经开始说话，新消息排在历史后面。
         setMessages((current) => [...earlier, ...current])
+        const latest = items.map((item) => toMillis(item.occurred_at)).filter((value): value is number => value != null).sort((a, b) => b - a)[0]
+        if (latest != null) {
+          // 记的是所有角色里最近的一次，这里只可能往后推。
+          lastConversationAtRef.current = Math.max(lastConversationAtRef.current ?? latest, latest)
+          try { window.localStorage.setItem('companion:last-agent', agentId) } catch { /* ignore */ }
+        }
       })
       .catch(() => undefined)
     return () => { active = false }
@@ -745,24 +835,44 @@ export default function CompanionApp() {
     await stopCapture(); setLive(false); setStatus('已连接')
   }, [stopCapture, stopPlayback])
 
+  /** 把一句话（可以带图）放进对话并发出去。没在连接（比如今天次数用完了）时什么也不做，返回 false。 */
+  const submit = useCallback((text: string, images: string[]) => {
+    if (!text && images.length === 0) return false
+    if (!wantConnectedRef.current) return false
+    setFailedTurn(null)
+    noteActivity()
+    stickToBottomRef.current = true
+    const message: ChatMessage = { role: 'user', text: text || '图片', at: Date.now(), ...(images[0] ? { image: images[0] } : {}) }
+    setMessages((current) => [...current, message])
+    const requestId = crypto.randomUUID()
+    textTurnRef.current = { requestId, message, text, images, turnId: null }
+    if (clientRef.current && connected) {
+      try { clientRef.current.sendText(requestId, text, images); setStatus('处理中'); setTurnPhase('waiting'); return true } catch { /* 连接刚断开，按重连处理 */ }
+    }
+    // 正在重连：先把这句话存起来，连上之后自动补发，用户不用重新输入。
+    pendingTextRef.current = { requestId, text, images }
+    if (reconnectTimerRef.current === null && !connected) void startSessionRef.current()
+    return true
+  }, [connected, noteActivity])
+
   /** 发一句话。quick 是点了输入框上方的建议，直接发出去，不动输入框里正在写的内容。 */
   const sendText = useCallback((quick?: string) => {
     const text = (quick ?? draft).trim()
     const images = quick ? [] : imageData
-    if (!text && images.length === 0) return
-    if (!wantConnectedRef.current) return
-    noteActivity()
-    stickToBottomRef.current = true
-    setMessages((current) => [...current, { role: 'user', text: text || '图片', at: Date.now(), ...(images[0] ? { image: images[0] } : {}) }])
+    if (!submit(text, images)) return
     if (quick) track('starter_used')
     else { setDraft(''); setImageData([]) }
-    if (clientRef.current && connected) {
-      try { clientRef.current.sendText(crypto.randomUUID(), text, images); setStatus('处理中'); setTurnPhase('waiting'); return } catch { /* 连接刚断开，按重连处理 */ }
-    }
-    // 正在重连：先把这句话存起来，连上之后自动补发，用户不用重新输入。
-    pendingTextRef.current = { text, images }
-    if (reconnectTimerRef.current === null && !connected) void startSessionRef.current()
-  }, [connected, draft, imageData, noteActivity])
+  }, [draft, imageData, submit])
+
+  /** 点了“重发”：拿掉没发出去的那句和这一轮的半截回复，带着原来的文字和图片再发一次。 */
+  const retryFailed = useCallback(() => {
+    const failed = failedTurn
+    if (!failed || !wantConnectedRef.current) return
+    setError('')
+    setMessages((current) => withoutFailedTurn(current, failed))
+    track('turn_retried', { with_image: failed.images.length > 0 })
+    submit(failed.text, failed.images)
+  }, [failedTurn, submit])
 
   const disconnect = useCallback(async () => {
     wantConnectedRef.current = false
@@ -912,7 +1022,7 @@ export default function CompanionApp() {
 
   if (!authenticated) {
     if (!sessionChecked) return <Splash text={error || '正在打开'} />
-    return <LoginPanel onSignedIn={signedIn} />
+    return <LoginPanel onSignedIn={signedIn} initialInviteCode={inviteCode} />
   }
   if (!agentsLoaded) {
     return <Splash
@@ -1033,7 +1143,8 @@ export default function CompanionApp() {
         <div className="notices">
           {error && <div className="notice error" role="alert">
             <span>{error}</span>
-            <button type="button" className="notice-close" aria-label="关闭提示" onClick={() => setError('')}><X size={16} /></button>
+            {failedTurn && <button type="button" className="notice-action" onClick={retryFailed}>重发</button>}
+            <button type="button" className="notice-close" aria-label="关闭提示" onClick={() => { setError(''); setFailedTurn(null) }}><X size={16} /></button>
           </div>}
           {reconnectFailed && <div className="notice" role="status">
             <span>连接断开了，检查一下网络再试。</span>

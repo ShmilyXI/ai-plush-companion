@@ -85,4 +85,26 @@ describe('server manager client', () => {
     expect(headers.get('X-Forwarded-For')).toBe('203.0.113.9')
     expect(headers.get('Authorization')).toBeNull()
   })
+
+  it('takes the address our own proxy added, not one the browser wrote in front of it', async () => {
+    const forwardedFor = async (value: string | null, realIp?: string) => {
+      incomingHeaders.clear()
+      if (value != null) incomingHeaders.set('x-forwarded-for', value)
+      if (realIp) incomingHeaders.set('x-real-ip', realIp)
+      const fetchMock = vi.fn().mockResolvedValueOnce(managerResponse({ code: 0, msg: 'success', data: { recorded: 1 } }))
+      vi.stubGlobal('fetch', fetchMock)
+      await callManagerAnonymous('/app/v1/events/anonymous', { method: 'POST', body: '{}' })
+      return new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers).get('X-Forwarded-For')
+    }
+
+    // 反向代理用 $proxy_add_x_forwarded_for 追加：前面是浏览器伪造的，最后一个才是真的。
+    expect(await forwardedFor('198.51.100.7, 203.0.113.9')).toBe('203.0.113.9')
+    expect(await forwardedFor('1.1.1.1, 2.2.2.2, 203.0.113.9, 127.0.0.1')).toBe('203.0.113.9')
+    expect(await forwardedFor('10.0.0.1, 203.0.113.9')).toBe('203.0.113.9')
+    expect(await forwardedFor('2001:db8::7, ::1')).toBe('2001:db8::7')
+    // 只有内网地址时用最近的那个；没有 X-Forwarded-For 时用 X-Real-IP。
+    expect(await forwardedFor('192.168.1.5, 127.0.0.1')).toBe('127.0.0.1')
+    expect(await forwardedFor(null, '203.0.113.20')).toBe('203.0.113.20')
+    expect(await forwardedFor(null)).toBeNull()
+  })
 })

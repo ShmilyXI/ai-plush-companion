@@ -7,6 +7,7 @@ export interface WebAgent {
   ttsModelName?: string | null
   ttsVoiceId?: string | null
   ttsVoiceName?: string | null
+  lastConversationAt?: string | null
 }
 
 export interface WebVoice {
