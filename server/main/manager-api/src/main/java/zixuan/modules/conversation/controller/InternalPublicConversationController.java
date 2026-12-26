@@ -83,6 +83,11 @@ public class InternalPublicConversationController {
     public Result<Map<String, Object>> usage(@PathVariable String id, @RequestBody Map<String, Object> item) {
         if (usage == null) return new Result<Map<String, Object>>().ok(Map.of());
         Map<String, Object> usageItem = new java.util.LinkedHashMap<>(item);
+        Map<String, Object> usageData = item.get("usage") instanceof Map<?, ?> map
+                ? new java.util.LinkedHashMap<>((Map<String, Object>) map) : new java.util.LinkedHashMap<>();
+        usageData.put("usage_type", "memory");
+        usageData.put("input_mode", "memory");
+        usageItem.put("usage", usageData);
         usageItem.put("turn_id", item.getOrDefault("turn_id", "memory-" + java.util.UUID.randomUUID()));
         usageItem.put("text", "");
         usageItem.put("reply", "");

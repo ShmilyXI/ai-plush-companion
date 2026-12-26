@@ -165,6 +165,21 @@ class ConversationUsageServiceImplTest {
         verify(threads).append(bundle, stored);
     }
 
+    @Test
+    void memoryUsageIsRecordedSeparatelyWithoutCountingAsATurn() {
+        limit("200");
+        Map<String, Object> item = turn();
+        item.put("usage", Map.of("usage_type", "memory", "input_mode", "memory",
+                "prompt_tokens", 41, "completion_tokens", 7));
+
+        assertEquals(200, service.record(bundle(true), item));
+
+        ArgumentCaptor<ConversationUsageEntity> saved = ArgumentCaptor.forClass(ConversationUsageEntity.class);
+        verify(dao).insert(saved.capture());
+        assertEquals("memory", saved.getValue().getUsageType());
+        assertEquals("memory", saved.getValue().getInputMode());
+    }
+
     private void limit(String value) {
         when(params.getValue(ConversationUsageServiceImpl.DAILY_LIMIT_PARAM, true)).thenReturn(value);
     }

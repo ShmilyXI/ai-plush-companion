@@ -105,6 +105,8 @@ MAX_MEMORY_ITEMS = 60
 MIN_MEMORY_SOURCE_LENGTH = 6
 MAX_MEMORY_ITEM_LENGTH = 200
 TURN_FAILED_MESSAGE = "这次没接上，请稍后再试一次。"
+MEMORY_DRAIN_TIMEOUT_SECONDS = 10
+MAX_ERROR_LOG_LENGTH = 300
 
 MEMORY_EXTRACTION_PROMPT = """你在帮一个陪伴角色记住关于用户的事。看用户刚说的话，挑出以后聊天还用得上的事实。
 
@@ -489,8 +491,16 @@ class PublicConversationSession:
                             self.claims.conversation_id, type(error).__name__)
 
     async def drain_memory_tasks(self) -> None:
-        while self._memory_tasks:
-            await asyncio.gather(*tuple(self._memory_tasks), return_exceptions=True)
+        if not self._memory_tasks:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tuple(self._memory_tasks), return_exceptions=True),
+                timeout=MEMORY_DRAIN_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            _logger.warning("memory_extraction_drain_timeout conversation={} pending={}",
+                            self.claims.conversation_id, len(self._memory_tasks))
 
     def log_history_restore_failure(self, kind: str, error: Exception) -> None:
         _logger.warning("conversation_restore_failed conversation={} kind={} error_type={}",
@@ -1014,7 +1024,8 @@ class PublicConversationSession:
             return await self._run_text(turn_id, text, events, emit, images)
         except Exception as exc:
             _logger.warning("turn_failed conversation={} turn={} error_type={} error={}",
-                            self.claims.conversation_id, turn_id, type(exc).__name__, str(exc))
+                            self.claims.conversation_id, turn_id, type(exc).__name__,
+                            str(exc)[:MAX_ERROR_LOG_LENGTH])
             self._next(events, "error", turn_id, {"code": "turn_failed", "message": TURN_FAILED_MESSAGE, "retryable": True})
             await self._emit_last(events, emit)
             return events
@@ -1312,7 +1323,8 @@ class PublicConversationSession:
             return await self._run_text(turn_id, text, events, emit)
         except Exception as exc:
             _logger.warning("turn_failed conversation={} turn={} error_type={} error={}",
-                            self.claims.conversation_id, turn_id, type(exc).__name__, str(exc))
+                            self.claims.conversation_id, turn_id, type(exc).__name__,
+                            str(exc)[:MAX_ERROR_LOG_LENGTH])
             self._next(events, "error", turn_id, {"code": "turn_failed", "message": TURN_FAILED_MESSAGE, "retryable": True})
             await self._emit_last(events, emit)
             return events
