@@ -25,7 +25,7 @@ import { track } from '../lib/track'
 import { createVoiceActivity } from '../lib/voiceActivity'
 import { NUDGE_DELAYS_MS, readProactive } from '../lib/companionMode'
 import { parseReplyEmotion, type ReplyEmotion } from '../lib/mowa'
-import { latestConversationAt, selectInitialAgent, serverTime, withoutFailedTurn } from '../lib/trial-flow'
+import { latestConversationAt, selectInitialAgent, withoutFailedTurn } from '../lib/trial-flow'
 
 /**
  * 管理台的地址。管理台把网页端嵌在自己页面里时，只接受从这些地址发来的登录交接。
