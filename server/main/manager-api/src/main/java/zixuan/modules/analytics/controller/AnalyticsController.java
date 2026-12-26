@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletRequest;
+import zixuan.common.utils.IpUtils;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,7 +37,7 @@ public class AnalyticsController {
     public Result<Map<String, Integer>> anonymousEvents(@RequestBody(required = false) ClientEventsDTO dto,
             HttpServletRequest request) {
         return new Result<Map<String, Integer>>().ok(
-                Map.of("recorded", analytics.recordAnonymousEvents(request.getRemoteAddr(), dto)));
+                Map.of("recorded", analytics.recordAnonymousEvents(IpUtils.getIpAddr(request), dto)));
     }
 
     @GetMapping("/admin/analytics/overview")

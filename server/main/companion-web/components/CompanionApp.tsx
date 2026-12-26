@@ -25,6 +25,7 @@ import { track } from '../lib/track'
 import { createVoiceActivity } from '../lib/voiceActivity'
 import { NUDGE_DELAYS_MS, readProactive } from '../lib/companionMode'
 import { parseReplyEmotion, type ReplyEmotion } from '../lib/mowa'
+import { removeLastUserMessage, retryableUserMessage, selectInitialAgent } from '../lib/trial-flow'
 
 /**
  * 管理台的地址。管理台把网页端嵌在自己页面里时，只接受从这些地址发来的登录交接。
@@ -288,20 +289,14 @@ export default function CompanionApp() {
       setOutfit(name, loadSavedOutfit(item.id))
     }
     setAgents(available)
-    const byConversation = [...available].sort((a, b) => {
-      const at = (value: WebAgent) => value.lastConversationAt ? Date.parse(value.lastConversationAt) : 0
-      return at(b) - at(a)
-    })
-    const latestConversation = byConversation[0]?.lastConversationAt ? Date.parse(byConversation[0].lastConversationAt) : null
-    lastConversationAtRef.current = latestConversation && Number.isFinite(latestConversation) ? latestConversation : null
+    const latestConversation = [...available].sort((a, b) => Date.parse(b.lastConversationAt || '') - Date.parse(a.lastConversationAt || ''))[0]?.lastConversationAt
+    lastConversationAtRef.current = latestConversation ? Date.parse(latestConversation) : null
     setAgentId((current) => {
-      if (available.some((item) => item.id === current)) return current
-      if (byConversation[0]?.lastConversationAt) return byConversation[0].id
       try {
         const saved = window.localStorage.getItem('companion:last-agent')
-        if (saved && available.some((item) => item.id === saved)) return saved
+        return selectInitialAgent(available, current, saved)
       } catch { /* 本地存储不可用时按服务端列表顺序 */ }
-      return available[0]?.id || ''
+      return selectInitialAgent(available, current, null)
     })
     setAgentsLoaded(true)
   }, [])
@@ -1088,12 +1083,10 @@ export default function CompanionApp() {
           {error && <div className="notice error" role="alert">
             <span>{error}</span>
             {failedText && retryable && <button type="button" className="notice-action" onClick={() => {
-              const retry = failedText
+              const retry = retryableUserMessage(messages.slice().reverse().find((item) => item.role === 'user') || { text: failedText })
+              if (!retry) return
               setFailedText(''); setError('')
-              setMessages((current) => {
-                const index = [...current].map((item, i) => ({ item, i })).reverse().find(({ item }) => item.role === 'user' && item.text === retry)?.i
-                return index == null ? current : current.slice(0, index)
-              })
+              setMessages((current) => removeLastUserMessage(current, retry))
               sendText(retry)
             }}>重发</button>}
             <button type="button" className="notice-close" aria-label="关闭提示" onClick={() => setError('')}><X size={16} /></button>

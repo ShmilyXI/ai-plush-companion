@@ -21,7 +21,8 @@ FROM cohort_users LEFT JOIN first_turn ON first_turn.user_id = cohort_users.user
 WITH first_chat AS (
   SELECT user_id, MIN(usage_date) AS first_day
   FROM ai_conversation_usage
-  WHERE first_party = 1 AND input_mode <> 'opening' AND usage_type = 'reply'
+  WHERE first_party = 1 AND user_id <> 0 AND input_mode <> 'opening' AND usage_type = 'reply'
+    AND user_id NOT IN (SELECT use_log.user_id FROM ai_invite_code_use use_log JOIN ai_invite_code code ON code.id = use_log.code_id WHERE code.code IN ('TEST_BATCH_CODE'))
   GROUP BY user_id
 )
 SELECT COUNT(DISTINCT u.user_id) / NULLIF(COUNT(DISTINCT first_chat.user_id), 0) AS d1_return_rate
@@ -29,7 +30,8 @@ FROM first_chat
 LEFT JOIN ai_conversation_usage u
   ON u.user_id = first_chat.user_id
  AND u.usage_date = DATE_ADD(first_chat.first_day, INTERVAL 1 DAY)
- AND u.first_party = 1 AND u.input_mode <> 'opening' AND u.usage_type = 'reply';
+ AND u.first_party = 1 AND u.user_id <> 0 AND u.input_mode <> 'opening' AND u.usage_type = 'reply'
+ AND u.user_id NOT IN (SELECT use_log.user_id FROM ai_invite_code_use use_log JOIN ai_invite_code code ON code.id = use_log.code_id WHERE code.code IN ('TEST_BATCH_CODE'));
 
 -- 单次访问轮数和时长。相邻主回复间隔超过 30 分钟开始新访问，时长取该访问首尾记录时间。
 WITH reply_rows AS (
@@ -47,6 +49,23 @@ SELECT user_id, visit_no, COUNT(*) AS rounds,
        TIMESTAMPDIFF(SECOND, MIN(created_at), MAX(created_at)) AS duration_seconds
 FROM visits
 GROUP BY user_id, visit_no;
+
+-- 按访客标识统计登录漏斗。匿名入口把 visitor_id 放在 props 中。
+SELECT name, COUNT(DISTINCT JSON_UNQUOTE(JSON_EXTRACT(props, '$.visitor_id'))) AS visitors
+FROM ai_client_event
+WHERE name IN ('login_page_viewed', 'sms_requested', 'sms_verified', 'registration_succeeded')
+  AND JSON_VALID(props) AND JSON_UNQUOTE(JSON_EXTRACT(props, '$.visitor_id')) IS NOT NULL
+GROUP BY name;
+
+-- 打开了但当天没有主回复的人数。
+SELECT COUNT(DISTINCT e.user_id) AS opened_without_reply
+FROM ai_client_event e
+WHERE e.name = 'app_opened' AND e.user_id <> 0
+  AND NOT EXISTS (
+    SELECT 1 FROM ai_conversation_usage u
+    WHERE u.user_id = e.user_id AND u.usage_date = e.event_date
+      AND u.first_party = 1 AND u.input_mode <> 'opening' AND u.usage_type = 'reply'
+  );
 
 -- 排除测试账号。把 TEST_BATCH_CODE 换成测试邀请码批次，可在以上查询的用户集合或每条用量查询中加入：
 -- AND user_id NOT IN (SELECT use_log.user_id FROM ai_invite_code_use use_log JOIN ai_invite_code code ON code.id = use_log.code_id WHERE code.code IN ('TEST_BATCH_CODE'))
