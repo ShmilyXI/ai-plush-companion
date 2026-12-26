@@ -166,6 +166,10 @@ public class RedisKeys {
         return PREFIX + "analytics:anonymous-event-ip:" + ip;
     }
 
+    public static String getAnonymousClientEventVisitorKey(String visitorId) {
+        return PREFIX + "analytics:anonymous-event-visitor:" + visitorId;
+    }
+
     /**
      * 聊天记录UUID映射的Key
      */

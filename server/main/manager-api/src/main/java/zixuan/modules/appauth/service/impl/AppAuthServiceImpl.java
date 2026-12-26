@@ -68,7 +68,7 @@ public class AppAuthServiceImpl implements AppAuthService {
 
     static boolean acceptablePassword(String password) {
         return password != null && password.length() >= 8 && password.length() <= 32
-                && password.chars().anyMatch(Character::isLetter)
+                && password.chars().anyMatch(value -> (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z'))
                 && password.chars().anyMatch(Character::isDigit);
     }
 

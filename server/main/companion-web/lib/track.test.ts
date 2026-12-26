@@ -28,10 +28,9 @@ describe('track', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/events')
-    expect(sentEvents(fetchMock.mock.calls[0])).toEqual([
-      { name: 'mic_started' },
-      { name: 'mic_failed', props: { reason: 'NotAllowedError' } },
-    ])
+    expect(sentEvents(fetchMock.mock.calls[0])).toHaveLength(2)
+    expect(sentEvents(fetchMock.mock.calls[0])[0]).toMatchObject({ name: 'mic_started', props: { visitor_id: expect.any(String) } })
+    expect(sentEvents(fetchMock.mock.calls[0])[1]).toMatchObject({ name: 'mic_failed', props: { reason: 'NotAllowedError', visitor_id: expect.any(String) } })
   })
 
   it('never lets a failing report surface as an error', async () => {

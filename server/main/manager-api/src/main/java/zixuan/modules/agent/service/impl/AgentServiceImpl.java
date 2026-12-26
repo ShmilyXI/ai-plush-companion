@@ -257,9 +257,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     @Override
     public List<AgentDTO> getUserAgents(Long userId, String keyword, String searchType) {
         QueryWrapper<AgentEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("user_id", userId)
-                .last("ORDER BY (SELECT MAX(t.created_at) FROM ai_conversation_turn t "
-                        + "WHERE t.agent_id = ai_agent.id AND t.user_id = ai_agent.user_id) DESC, created_at DESC");
+        queryWrapper.eq("user_id", userId).orderByDesc("created_at");
 
         if (StringUtils.isNotBlank(keyword)) {
             queryWrapper.and(w -> {
@@ -319,6 +317,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
         // 获取智能体最近的最后连接时长
         dto.setLastConnectedAt(deviceService.getLatestLastConnectionTime(agent.getId()));
+        dto.setLastConversationAt(agentDao.getLastConversationAt(agent.getUserId(), agent.getId()));
 
         // 获取设备数量
         dto.setDeviceCount(getDeviceCountByAgentId(agent.getId()));

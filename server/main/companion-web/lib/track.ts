@@ -4,6 +4,8 @@
  * 只报事件名和少量简单属性，绝不放对话内容。上报失败不影响任何功能，也不重试。
  */
 type Props = Record<string, string | number | boolean>
+const VISITOR_KEY = 'companion.visitor-id'
+let visitorId: string | null = null
 
 const FLUSH_DELAY_MS = 2000
 const MAX_BATCH = 20
@@ -28,7 +30,10 @@ function flush() {
 
 export function track(name: string, props?: Props) {
   if (typeof window === 'undefined') return
-  queue.push(props ? { name, props } : { name })
+  if (!visitorId) {
+    try { visitorId = window.localStorage.getItem(VISITOR_KEY) || crypto.randomUUID(); window.localStorage.setItem(VISITOR_KEY, visitorId) } catch { visitorId = crypto.randomUUID() }
+  }
+  queue.push({ name, props: { visitor_id: visitorId, ...(props || {}) } })
   if (!listening) {
     listening = true
     window.addEventListener('pagehide', flush)

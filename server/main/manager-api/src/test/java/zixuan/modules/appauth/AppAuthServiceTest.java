@@ -132,14 +132,14 @@ class AppAuthServiceTest {
         when(captcha.validateSMSValidateCode(PHONE, "123456", false)).thenReturn(true);
         when(users.getByPhone(PHONE)).thenReturn(null);
 
-        for (String weak : new String[] {"Ab1", "alllower1", "ALLUPPER1", "NoDigitsHere", "Ab1" + "x".repeat(30)}) {
+        for (String weak : new String[] {"Ab1", "NoDigitsHere", "中文123456", "Ab1" + "x".repeat(30)}) {
             try (MockedStatic<Sm2DecryptUtil> sm2 = mockStatic(Sm2DecryptUtil.class)) {
                 sm2.when(() -> Sm2DecryptUtil.decryptLoginPassword("enc", null, params)).thenReturn(weak);
 
                 RenException error = assertThrows(RenException.class,
                         () -> service.register(register("123456", "enc"), "web", IP));
 
-                assertEquals("密码需要 8 到 32 位，同时包含大写字母、小写字母和数字", error.getMsg());
+            assertEquals("密码需要 8 到 32 位，同时包含字母和数字", error.getMsg());
             }
         }
         verify(users, never()).saveAppUser(any());
@@ -481,7 +481,7 @@ class AppAuthServiceTest {
         try (MockedStatic<Sm2DecryptUtil> sm2 = mockStatic(Sm2DecryptUtil.class)) {
             sm2.when(() -> Sm2DecryptUtil.decryptLoginPassword("enc", null, params)).thenReturn("short1A");
             RenException weak = assertThrows(RenException.class, () -> service.setPassword(9L, "123456", "enc"));
-            assertEquals("密码需要 8 到 32 位，同时包含大写字母、小写字母和数字", weak.getMsg());
+            assertEquals("密码需要 8 到 32 位，同时包含字母和数字", weak.getMsg());
         }
         verify(users, never()).changePasswordDirectly(any(), any());
         // 验证码还没用掉，改个好一点的密码可以直接再试。

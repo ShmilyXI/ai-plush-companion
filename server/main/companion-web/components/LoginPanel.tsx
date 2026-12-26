@@ -152,10 +152,12 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
         : method === 'password'
           ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password) })
           : await post('/api/auth/login', { phone, code: code.trim(), consentVersion: CONSENT_VERSION })
-      if (result.ok) { track(mode === 'register' ? 'registration_succeeded' : 'sms_verified'); onSignedIn(); return }
+      if (result.ok) { track(mode === 'register' ? 'registration_succeeded' : method === 'code' ? 'sms_verified' : 'password_login_succeeded'); onSignedIn(); return }
       if (mode === 'login' && method === 'code' && result.code === PHONE_NOT_REGISTERED) {
         // 验证码还有效，带着手机号和验证码去注册，只差设个密码。
         switchTo('register')
+        track('sms_verified')
+        track('registration_started_from_sms')
         setNotice('这个手机号还没有注册。设置一个密码，就能完成注册')
         // 密码框要等切到注册后才出现。
         requestAnimationFrame(() => passwordInput.current?.focus())
