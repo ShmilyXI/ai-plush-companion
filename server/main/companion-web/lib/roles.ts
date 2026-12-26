@@ -132,7 +132,7 @@ const PRESETS: Record<string, RoleLook> = {
     plush: { kind: 'rabbit', fur: '#cbb8e8', inner: '#efe2f6', accent: '#efe2f6', nose: '#b98aa8' },
     aura: ['#c9b6ff', '#7b5cff', '#ff8fd0'],
     tagline: '温柔的倾听者',
-    starters: ['今天有点累', '想找人说说话', '最近睡不太好'],
+    starters: ['今天有点累', '想找人说说话', '下班了，来跟你坐一会儿', '今天路上遇到一件小事'],
     tint: '#e4daf2',
   },
   阿澈: {
