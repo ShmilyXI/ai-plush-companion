@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.servlet.http.HttpServletRequest;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,6 +29,14 @@ public class AnalyticsController {
     public Result<Map<String, Integer>> events(@RequestBody(required = false) ClientEventsDTO dto) {
         return new Result<Map<String, Integer>>().ok(
                 Map.of("recorded", analytics.recordEvents(SecurityUser.getUserId(), dto)));
+    }
+
+    @PostMapping("/app/v1/events/anonymous")
+    @Operation(summary = "未登录客户端上报白名单事件")
+    public Result<Map<String, Integer>> anonymousEvents(@RequestBody(required = false) ClientEventsDTO dto,
+            HttpServletRequest request) {
+        return new Result<Map<String, Integer>>().ok(
+                Map.of("recorded", analytics.recordAnonymousEvents(request.getRemoteAddr(), dto)));
     }
 
     @GetMapping("/admin/analytics/overview")

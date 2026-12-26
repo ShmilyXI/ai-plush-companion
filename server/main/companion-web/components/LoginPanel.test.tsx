@@ -140,7 +140,7 @@ describe('LoginPanel', () => {
     await waitFor(() => expect(screen.getByLabelText('设置密码')).toHaveFocus())
 
     // 密码太简单，不提交。
-    fireEvent.change(screen.getByLabelText('设置密码'), { target: { value: 'abc12345' } })
+    fireEvent.change(screen.getByLabelText('设置密码'), { target: { value: 'abcdefgh' } })
     fireEvent.click(screen.getByRole('button', { name: '注册' }))
     expect(screen.getByRole('alert')).toHaveTextContent('密码需要8 到 32 位')
     expect(fetchMock).toHaveBeenCalledTimes(1)

@@ -13,6 +13,8 @@ public interface AnalyticsService {
     /** 记录客户端上报的事件。格式不对的事件直接丢弃，返回实际记下的条数。 */
     int recordEvents(Long userId, ClientEventsDTO dto);
 
+    int recordAnonymousEvents(String sourceIp, ClientEventsDTO dto);
+
     /**
      * 留存、延迟和事件的总览。
      *

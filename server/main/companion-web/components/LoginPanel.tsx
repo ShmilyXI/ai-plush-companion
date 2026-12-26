@@ -5,6 +5,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { CONSENT_VERSION } from '../lib/consent'
 import { PASSWORD_RULE, encryptPassword, passwordProblem } from '../lib/password'
 import RoleFigure from './RoleFigure'
+import { track } from '../lib/track'
 
 /** manager-api 的业务错误码。 */
 const INVITE_REQUIRED = 10210
@@ -39,14 +40,14 @@ function validPhone(value: string) {
  * 登录和注册。注册要手机号、短信验证码、密码和邀请码；登录可以用验证码，也可以用密码。
  * 用验证码登录一个还没注册的手机号时，转到注册，手机号和验证码都带过去。
  */
-export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onSignedIn: () => void; initialInviteCode?: string }) {
+  const [mode, setMode] = useState<'login' | 'register'>(initialInviteCode ? 'register' : 'login')
   const [method, setMethod] = useState<'code' | 'password'>('code')
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [inviteCode, setInviteCode] = useState('')
+  const [inviteCode, setInviteCode] = useState(initialInviteCode)
   const [inviteNeeded, setInviteNeeded] = useState(false)
   const [agreed, setAgreed] = useState(false)
   const [error, setError] = useState('')
@@ -64,6 +65,8 @@ export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
   const passwordInput = useRef<HTMLInputElement>(null)
   const inviteInput = useRef<HTMLInputElement>(null)
   const usesCode = mode === 'register' || method === 'code'
+
+  useEffect(() => { track('login_page_viewed', initialInviteCode ? { invite: true } : undefined) }, [initialInviteCode])
 
   function switchTo(next: 'login' | 'register', nextMethod: 'code' | 'password' = method) {
     setMode(next); setMethod(nextMethod); setError(''); setNotice('')
@@ -107,6 +110,7 @@ export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
     try {
       const result = await post('/api/auth/sms-code', { phone, captchaId, captcha: captcha.trim() })
       if (result.ok) {
+        track('sms_requested')
         setCaptchaOpen(false)
         setNotice('验证码已发送，5 分钟内有效')
         setCooldown(RESEND_SECONDS)
@@ -114,6 +118,7 @@ export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
         return
       }
       if (result.code === CAPTCHA_WRONG) {
+        track('captcha_failed')
         // 这张图已经作废了，换一张接着试。
         refreshCaptcha()
         setCaptchaError(result.error || '图形验证码错误，换了一张，请再输一次')
@@ -147,7 +152,7 @@ export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
         : method === 'password'
           ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password) })
           : await post('/api/auth/login', { phone, code: code.trim(), consentVersion: CONSENT_VERSION })
-      if (result.ok) { onSignedIn(); return }
+      if (result.ok) { track(mode === 'register' ? 'registration_succeeded' : 'sms_verified'); onSignedIn(); return }
       if (mode === 'login' && method === 'code' && result.code === PHONE_NOT_REGISTERED) {
         // 验证码还有效，带着手机号和验证码去注册，只差设个密码。
         switchTo('register')
@@ -166,6 +171,7 @@ export default function LoginPanel({ onSignedIn }: { onSignedIn: () => void }) {
         setInviteNeeded(true)
         inviteInput.current?.focus()
       }
+      if (mode === 'register') track('registration_failed', { reason_code: String(result.code ?? 'unknown') })
       setError(result.error || (mode === 'register' ? '注册失败，请重试' : '登录失败，请重试'))
     } catch (reason) {
       setError(reason instanceof Error && reason.message ? reason.message : '网络异常，请稍后重试')

@@ -257,7 +257,9 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     @Override
     public List<AgentDTO> getUserAgents(Long userId, String keyword, String searchType) {
         QueryWrapper<AgentEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("user_id", userId).orderByDesc("created_at");
+        queryWrapper.eq("user_id", userId)
+                .last("ORDER BY (SELECT MAX(t.created_at) FROM ai_conversation_turn t "
+                        + "WHERE t.agent_id = ai_agent.id AND t.user_id = ai_agent.user_id) DESC, created_at DESC");
 
         if (StringUtils.isNotBlank(keyword)) {
             queryWrapper.and(w -> {

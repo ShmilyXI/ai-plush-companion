@@ -25,9 +25,10 @@ import zixuan.modules.analytics.dao.AnalyticsDao.LatencyRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.SignupRow;
 import zixuan.modules.analytics.dto.ClientEventsDTO;
 import zixuan.modules.analytics.service.AnalyticsService;
+import zixuan.common.redis.RedisKeys;
+import zixuan.common.redis.RedisUtils;
 
 @Service
-@RequiredArgsConstructor
 public class AnalyticsServiceImpl implements AnalyticsService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Pattern EVENT_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,39}$");
@@ -39,6 +40,11 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private static final int[] RETENTION_DAYS = { 1, 7, 30 };
 
     private final AnalyticsDao dao;
+    private final RedisUtils redisUtils;
+
+    public AnalyticsServiceImpl(AnalyticsDao dao) { this(dao, null); }
+    public AnalyticsServiceImpl(AnalyticsDao dao, RedisUtils redisUtils) { this.dao = dao; this.redisUtils = redisUtils; }
+    private static final Set<String> ANONYMOUS_EVENTS = Set.of("login_page_viewed", "sms_requested", "captcha_failed", "sms_verified", "registration_failed", "registration_succeeded", "app_opened", "page_hidden");
 
     @Override
     public int recordEvents(Long userId, ClientEventsDTO dto) {
@@ -57,6 +63,22 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             dao.insertEvent(today, userId, item.getName(), props(item.getProps()));
             recorded++;
         }
+        return recorded;
+    }
+
+    @Override
+    public int recordAnonymousEvents(String sourceIp, ClientEventsDTO dto) {
+        if (dto == null || dto.getEvents() == null || redisUtils == null) return 0;
+        String key = RedisKeys.getAnonymousClientEventIpKey(sourceIp == null ? "unknown" : sourceIp);
+        Object current = redisUtils.get(key);
+        if (current != null && Long.parseLong(String.valueOf(current)) >= 60) return 0;
+        int recorded = 0;
+        for (ClientEventsDTO.Item item : dto.getEvents()) {
+            if (recorded >= MAX_EVENTS_PER_REQUEST || item == null || !ANONYMOUS_EVENTS.contains(item.getName())) continue;
+            dao.insertEvent(LocalDate.now(ZONE), 0L, item.getName(), props(item.getProps()));
+            recorded++;
+        }
+        for (int i = 0; i < recorded; i++) redisUtils.increment(key, 3600);
         return recorded;
     }
 

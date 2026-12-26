@@ -173,6 +173,7 @@ export default function CompanionApp() {
   const [speaking, setSpeaking] = useState(false)
   const [partial, setPartial] = useState('')
   const [error, setError] = useState('')
+  const [failedText, setFailedText] = useState('')
   const clientRef = useRef<ReturnType<typeof createRealtimeClient> | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
@@ -232,6 +233,9 @@ export default function CompanionApp() {
   const [figureOpen, setFigureOpen] = useState(false)
   // 跟着通话开关在渲染时就改，不放进 effect：通话栏和站出来的角色在同一帧出现，不会先闪一下角落里的桌宠。
   const [figureFollowsLive, setFigureFollowsLive] = useState(live)
+  const [inviteCode, setInviteCode] = useState('')
+  const visitStartedAtRef = useRef<number>(Date.now())
+  const lastConversationAtRef = useRef<number | null>(null)
   if (figureFollowsLive !== live) { setFigureFollowsLive(live); setFigureOpen(live) }
   // 顶栏的开关把角色整个藏起来：没有桌宠，通话时也不站出来，只剩底部的通话栏。放大缩小还是点角色自己。
   const [figureHidden, setFigureHidden] = useState(false)
@@ -282,7 +286,14 @@ export default function CompanionApp() {
       setOutfit(name, loadSavedOutfit(item.id))
     }
     setAgents(available)
-    setAgentId((current) => available.some((item) => item.id === current) ? current : available[0]?.id || '')
+    setAgentId((current) => {
+      if (available.some((item) => item.id === current)) return current
+      try {
+        const saved = window.localStorage.getItem('companion:last-agent')
+        if (saved && available.some((item) => item.id === saved)) return saved
+      } catch { /* 本地存储不可用时按服务端列表顺序 */ }
+      return available[0]?.id || ''
+    })
     setAgentsLoaded(true)
   }, [])
 
@@ -298,7 +309,9 @@ export default function CompanionApp() {
     let active = true
     // 不知道嵌着自己的是哪个地址的管理台，每个都发一遍；地址不对的浏览器会直接丢掉。
     if (window.parent !== window) for (const origin of consoleOrigins) window.parent.postMessage({ type: 'companion.ready' }, origin)
-    const queryCode = new URLSearchParams(window.location.search).get('code')
+    const params = new URLSearchParams(window.location.search)
+    const queryCode = params.get('code')
+    setInviteCode(params.get('invite') || params.get('inviteCode') || '')
     if (queryCode) {
       // 登录码只能用一次。开发模式下这个副作用会执行两遍，第二遍不能再拿同一个码去换。
       if (exchangedCodeRef.current !== queryCode) {
@@ -322,6 +335,18 @@ export default function CompanionApp() {
     window.addEventListener('message', onMessage)
     return () => { active = false; window.removeEventListener('message', onMessage) }
   }, [exchange, fail])
+
+  useEffect(() => {
+    if (!authenticated) return
+    const source = new URLSearchParams(window.location.search).get('from') || undefined
+    const hours = lastConversationAtRef.current == null ? undefined : Math.max(0, (Date.now() - lastConversationAtRef.current) / 3600000)
+    track('app_opened', { ...(agentId ? { role_id: agentId } : {}), ...(hours == null ? {} : { hours_since_last_conversation: Math.round(hours * 100) / 100 }), ...(source ? { from: source } : {}) })
+    const hidden = () => track('page_hidden', { duration_seconds: Math.max(0, Math.round((Date.now() - visitStartedAtRef.current) / 1000)) })
+    const onVisibility = () => { if (document.visibilityState === 'hidden') hidden() }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', hidden)
+    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', hidden) }
+  }, [authenticated, agentId])
 
   useEffect(() => {
     if (!authenticated) return
@@ -511,7 +536,9 @@ export default function CompanionApp() {
       if (details.code === 'daily_quota_exceeded') { stopForQuotaRef.current(); return }
       // 失败后这一轮已经结束，状态要回到可以继续对话，不能一直停在“处理中”。
       track('turn_failed', { code: typeof details.code === 'string' ? details.code : 'unknown' })
-      fail(details.message || details.code || '本轮失败'); setStatus('已连接'); setTurnPhase('none'); settleTurn(false); return
+      fail('这句话没发出去，请重试')
+      setMessages((current) => { const last = [...current].reverse().find((item) => item.role === 'user'); if (last?.text) setFailedText(last.text); return current })
+      setStatus('已连接'); setTurnPhase('none'); settleTurn(false); return
     }
     if (event.type === 'turn.completed' || event.type === 'turn.cancelled' || event.type === 'turn.failed') {
       setStatus('已连接'); setTurnPhase('none'); settleTurn(event.type === 'turn.completed')
@@ -629,6 +656,11 @@ export default function CompanionApp() {
         hasOlderRef.current = items.length >= HISTORY_PAGE && oldestAtRef.current != null
         // 历史加载期间用户可能已经开始说话，新消息排在历史后面。
         setMessages((current) => [...earlier, ...current])
+        const latest = items.map((item) => toMillis(item.occurred_at)).filter((value): value is number => value != null).sort((a, b) => b - a)[0]
+        if (latest != null) {
+          lastConversationAtRef.current = latest
+          try { window.localStorage.setItem('companion:last-agent', agentId) } catch { /* ignore */ }
+        }
       })
       .catch(() => undefined)
     return () => { active = false }
@@ -751,6 +783,7 @@ export default function CompanionApp() {
     const images = quick ? [] : imageData
     if (!text && images.length === 0) return
     if (!wantConnectedRef.current) return
+    setFailedText('')
     noteActivity()
     stickToBottomRef.current = true
     setMessages((current) => [...current, { role: 'user', text: text || '图片', at: Date.now(), ...(images[0] ? { image: images[0] } : {}) }])
@@ -912,7 +945,7 @@ export default function CompanionApp() {
 
   if (!authenticated) {
     if (!sessionChecked) return <Splash text={error || '正在打开'} />
-    return <LoginPanel onSignedIn={signedIn} />
+    return <LoginPanel onSignedIn={signedIn} initialInviteCode={inviteCode} />
   }
   if (!agentsLoaded) {
     return <Splash
@@ -1033,6 +1066,7 @@ export default function CompanionApp() {
         <div className="notices">
           {error && <div className="notice error" role="alert">
             <span>{error}</span>
+            {failedText && <button type="button" className="notice-action" onClick={() => { const retry = failedText; setFailedText(''); setError(''); sendText(retry) }}>重发</button>}
             <button type="button" className="notice-close" aria-label="关闭提示" onClick={() => setError('')}><X size={16} /></button>
           </div>}
           {reconnectFailed && <div className="notice" role="status">

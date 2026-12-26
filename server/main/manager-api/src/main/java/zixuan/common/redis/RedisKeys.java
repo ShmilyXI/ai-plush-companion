@@ -162,6 +162,10 @@ public class RedisKeys {
         return PREFIX + "appauth:sms-code-failure:" + phone;
     }
 
+    public static String getAnonymousClientEventIpKey(String ip) {
+        return PREFIX + "analytics:anonymous-event-ip:" + ip;
+    }
+
     /**
      * 聊天记录UUID映射的Key
      */
