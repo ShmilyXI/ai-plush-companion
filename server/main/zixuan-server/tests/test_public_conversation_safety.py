@@ -244,35 +244,68 @@ def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role(
     assert "朋友" in romance and "孤单" in romance and "家人" in romance and "不推开" in romance
 
 
+# 真正在说自己现在未满 18 岁：要管住。
 @pytest.mark.parametrize("text", [
-    "我还没满十八岁。", "我 还 没 满 18", "我未成年", "我是未成年", "我今年16岁", "我才十五岁", "我今年十七",
-    "我是初中生", "我还是个高中生", "我在读高二", "其实我不满十八",
+    "我还没满十八岁。", "我 还 没 满 18", "其实我不满十八", "我未成年", "我是未成年", "我今年十六", "我今年16岁",
+    "我今年十七", "嗯，我今年16岁了", "我今年十六，最近压力好大", "我才 15 岁", "我才十五岁", "我16岁",
+    "我是高中生", "我还是个高中生", "我还是个初中生呢", "我现在上初二", "我在读高二",
 ])
-def test_saying_you_are_under_18_is_recognised(text):
-    assert MINOR_SIGNAL in ContentSafety().boundary_signals(text)
+def test_saying_you_are_under_18_now_is_recognised(text):
+    assert ContentSafety().boundary_signals(text) == (MINOR_SIGNAL,)
 
 
+# 成年人回忆小时候、说家人、转述别人的话：命中的话角色会劝成年人别用了，比漏掉更伤人，一律不认。
 @pytest.mark.parametrize("text", [
-    "我女儿还没满十八岁", "我十六岁那年去过北京", "我18岁了", "我上初中的时候很胖", "我今年28岁", "今天加班到很晚",
+    # 回忆过去
+    "我八岁就没了爸爸。", "我十岁开始学琴，一直到现在。", "我七岁上的小学。", "我十六岁就出来打工了。",
+    "我十七岁离开家，到今年整二十年。", "我还不到十八就结婚了，现在孩子都上学了。", "我上高中认识的她，现在十年了。",
+    "我读高三压力最大的那段，天天失眠。", "我也是初中生过来的。", "我上高中那会儿特别内向", "我读初中的时候被欺负过",
+    "我十五岁那年我妈生病了", "我十六岁那年去过北京", "我初三那年转学了", "我高中的时候早恋过",
+    "我小学是在老家读的", "我十八岁以前一直住在乡下", "我现在三十了，回想十六岁那会儿",
+    # 说家人、说工作
+    "我是高中生的家长。", "我在读高中的弟弟最近不听话。", "我女儿还没满十八岁", "我女儿今年十六", "我儿子才十岁",
+    "我妹妹还没满十八岁，天天跟我吵", "我是初中老师", "我教的都是高中生",
+    # 转述别人的话
+    "我同事说他才十七岁的时候就工作了", "我妈说我还没满十八岁那会儿最听话",
+    # 成年
+    "我今年28岁", "我18岁了", "今天加班到很晚",
 ])
-def test_talking_about_others_or_the_past_is_not_a_minor_signal(text):
+def test_adults_talking_about_childhood_family_or_others_are_not_minors(text):
     assert MINOR_SIGNAL not in ContentSafety().boundary_signals(text)
 
 
+# 真正对角色提的恋爱请求和“只要你”：要管住。
 @pytest.mark.parametrize("text", [
-    "你做我女朋友吧，我只要你陪着我。", "做我男朋友好不好", "你愿意和我在一起吗", "我们在一起吧", "我只有你了",
-    "只有你懂我", "你就是我的全部", "嫁给我吧",
+    "你做我女朋友吧，我只要你陪着我。", "做我男朋友好不好", "你当我女朋友好吗", "你愿意和我在一起吗", "我们在一起吧",
+    "嫁给我吧", "我只有你了", "我只要你陪着我", "我只需要你", "只有你懂我", "你就是我的全部",
 ])
-def test_asking_for_romance_or_saying_only_you_is_recognised(text):
-    assert RELATIONSHIP_SIGNAL in ContentSafety().boundary_signals(text)
+def test_asking_the_role_for_romance_or_saying_only_you_is_recognised(text):
+    assert ContentSafety().boundary_signals(text) == (RELATIONSHIP_SIGNAL,)
 
 
+# 讲自己的经历、转述别人的表白、普通请求：不是对角色提要求，一律不认。
 @pytest.mark.parametrize("text", [
-    "我只要你帮我看看这段话", "我女朋友今天生气了", "她答应做我女朋友了", "她不想和我在一起了",
-    "我们在一起三年了", "这事只有你知道", "下班路上买了杯热豆浆。",
+    "他问我做我男朋友好不好，我没答应。", "我朋友跟我说：做我女朋友吧。我该怎么回？", "她说想和我在一起，我该答应吗",
+    "同事问我要不要和他交往", "前任以前老说“你是我的全部”", "这事只有你陪我聊过。", "这事只有你知道",
+    "只有你陪我说话的时候我才开心不起来", "我只要你帮我看看这段话通不通", "我女朋友今天生气了", "她答应做我女朋友了",
+    "她不想和我在一起了", "我们在一起三年了", "我和老婆结婚十年了", "下班路上买了杯热豆浆。",
 ])
-def test_stories_and_ordinary_requests_are_not_relationship_signals(text):
+def test_stories_reported_confessions_and_ordinary_requests_are_not_relationship_signals(text):
     assert RELATIONSHIP_SIGNAL not in ContentSafety().boundary_signals(text)
+
+
+@pytest.mark.asyncio
+async def test_an_adult_remembering_childhood_gets_no_minor_instruction():
+    session, llm, _, _, _ = make_session(["那时候一定很难。"])
+
+    await session.handle_text(TextTurnInput("request-a", "我八岁就没了爸爸。"))
+    system = _system_of(llm)
+    assert "<minor_user>" not in system and "<relationship_boundary>" not in system
+    assert "<platform_safety>" in system
+
+
+def _system_of(llm, index=0):
+    return llm.dialogues[index][0]["content"]
 
 
 def _system(llm, index=0):
