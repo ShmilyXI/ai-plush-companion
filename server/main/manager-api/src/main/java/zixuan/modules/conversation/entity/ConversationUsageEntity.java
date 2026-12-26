@@ -24,6 +24,7 @@ public class ConversationUsageEntity {
     private String turnId;
     private Integer firstParty;
     private String inputMode;
+    private String usageType;
     private String llmModel;
     private Integer promptTokens;
     private Integer completionTokens;

@@ -160,6 +160,7 @@ public class PublicConversationServiceImpl implements PublicConversationService 
         publicConfig.put("memoryNamespace", "public:" + userId + ":" + agent.getId() + ":" + conversationId);
         publicConfig.put("profileMemoryNamespace", "companion:" + userId + ":" + agent.getId());
         // 登录用户的对话计入“用户 + 角色”的对话记录；API Key 背后是不同的终端用户，不能合并。
+        // 运行时也用这个开关决定是否提炼“用户 + 角色”的长期记忆。
         publicConfig.put(ConversationThreadService.ENABLED_KEY, firstParty);
         if (turnBudget != null) publicConfig.put(ConversationUsageService.TURN_BUDGET_KEY, turnBudget);
         // 登录用户隔了一段时间再打开时，角色会主动开口。间隔由运营配置，0 表示关闭。

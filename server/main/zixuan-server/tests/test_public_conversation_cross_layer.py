@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -71,15 +72,20 @@ async def test_reopening_existing_session_rejects_mismatched_subject_or_permissi
 class ThreadRuntimeClient(FakeRuntimeClient):
     """A manager-api that remembers what this user and role said in earlier sessions."""
 
-    def __init__(self, *, enabled=True, fail=False):
+    def __init__(self, *, enabled=True, fail=False, memory_fail=None, config=None):
         self.enabled = enabled
         self.fail = fail
+        self.memory_fail = fail if memory_fail is None else memory_fail
+        self.config = config
         self.requested = []
         self.written = []
+        self.remembered = []
+        self.usages = []
 
     async def bundle(self, conversation_id):
         bundle = await super().bundle(conversation_id)
-        bundle["config"] = {"systemPrompt": "测试角色", "historyThread": self.enabled}
+        # 和 manager-api 给网页会话的配置一致：只有 historyThread，没有单独的记忆开关。
+        bundle["config"] = self.config or {"systemPrompt": "测试角色", "historyThread": self.enabled}
         return bundle
 
     async def thread(self, conversation_id, limit):
@@ -93,6 +99,18 @@ class ThreadRuntimeClient(FakeRuntimeClient):
 
     async def append_history(self, conversation_id, item):
         self.written.append(item)
+
+    async def memories(self, conversation_id):
+        if self.memory_fail:
+            raise RuntimeError("memory unavailable")
+        return ["用户喜欢散步"]
+
+    async def remember(self, conversation_id, items):
+        self.remembered.append((conversation_id, items))
+        return len(items)
+
+    async def record_usage(self, conversation_id, item):
+        self.usages.append((conversation_id, item))
 
 
 class RecordingLlm:
@@ -140,6 +158,86 @@ async def test_sessions_without_a_thread_or_with_a_failing_store_still_start():
     assert disabled.requested == []
     assert [message["role"] for message in llm.dialogues[0]] == ["system", "user"]
 
+
+@pytest.mark.asyncio
+async def test_a_failing_history_store_no_longer_skips_restoring_memories():
+    client = ThreadRuntimeClient(fail=True, memory_fail=False)
+    session, llm = await open_text_session(client)
+
+    await session.handle_text(TextTurnInput("request-a", "我的猫叫什么？"))
+
+    assert "- 用户喜欢散步" in llm.dialogues[0][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_memory_store_keeps_the_restored_history():
+    client = ThreadRuntimeClient(memory_fail=True)
+    session, llm = await open_text_session(client)
+
+    await session.handle_text(TextTurnInput("request-a", "我的猫叫什么？"))
+
+    assert "我的猫叫年糕" in llm.dialogues[0][1]["content"]
+    assert "用户喜欢散步" not in llm.dialogues[0][0]["content"]
+
+
+class ExtractingLlm(RecordingLlm):
+    def response(self, session_id, dialogue):
+        if "只输出一个 JSON 数组" in dialogue[0]["content"]:
+            self.dialogues.append([dict(message) for message in dialogue])
+            return iter(['["用户下周三要去面试"]'])
+        return super().response(session_id, dialogue)
+
+
+async def settle(session):
+    for _ in range(50):
+        if not session._memory_tasks:
+            return
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_web_session_extracts_and_writes_memories_with_the_bundle_manager_api_sends():
+    from loguru import logger
+
+    lines = []
+    sink = logger.add(lambda message: lines.append(message.record["message"]), level="INFO")
+    try:
+        client = ThreadRuntimeClient()
+        session, _ = await open_text_session(client)
+        llm = ExtractingLlm()
+        session._llm_factory = lambda _model: llm
+        await session.handle_text(TextTurnInput("request-a", "我下周三要去面试，有点紧张"))
+        await settle(session)
+    finally:
+        logger.remove(sink)
+
+    assert "conversation_restored conversation=conversation-b history_turns=1 memories=1 remembers=True" in lines
+    assert client.remembered == [("conversation-b", ["用户下周三要去面试"])]
+    assert [item["usage"]["usage_type"] for _cid, item in client.usages] == ["memory"]
+    assert "memory_write_succeeded conversation=conversation-b extracted=1 added=1" in lines
+
+
+@pytest.mark.asyncio
+async def test_only_an_explicit_role_switch_or_an_api_key_session_turns_extraction_off():
+    off = ThreadRuntimeClient(config={"systemPrompt": "测试角色", "historyThread": True, "memoryEnabled": False})
+    session, _ = await open_text_session(off)
+    llm = ExtractingLlm()
+    session._llm_factory = lambda _model: llm
+    await session.handle_text(TextTurnInput("request-a", "我下周三要去面试，有点紧张"))
+    await settle(session)
+    assert off.remembered == [] and len(llm.dialogues) == 1
+
+    api_key = ThreadRuntimeClient(enabled=False)
+    session, _ = await open_text_session(api_key)
+    llm = ExtractingLlm()
+    session._llm_factory = lambda _model: llm
+    await session.handle_text(TextTurnInput("request-a", "我下周三要去面试，有点紧张"))
+    await settle(session)
+    assert api_key.remembered == [] and len(llm.dialogues) == 1
+
+
+@pytest.mark.asyncio
+async def test_sessions_with_a_failing_history_store_still_start():
     failing = ThreadRuntimeClient(fail=True)
     session, llm = await open_text_session(failing)
     events = await session.handle_text(TextTurnInput("request-a", "你好"))

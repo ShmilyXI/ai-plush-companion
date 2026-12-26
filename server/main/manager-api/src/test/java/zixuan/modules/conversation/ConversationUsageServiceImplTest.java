@@ -3,17 +3,20 @@ package zixuan.modules.conversation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -24,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import zixuan.common.exception.ErrorCode;
 import zixuan.common.exception.RenException;
 import zixuan.common.utils.MessageUtils;
+import zixuan.modules.analytics.dao.AnalyticsDao;
 import zixuan.modules.conversation.controller.InternalPublicConversationController;
 import zixuan.modules.conversation.dao.ConversationUsageDao;
 import zixuan.modules.conversation.entity.ConversationUsageEntity;
@@ -163,6 +167,77 @@ class ConversationUsageServiceImplTest {
         stored.remove("usage");
         verify(history).append("c", stored);
         verify(threads).append(bundle, stored);
+    }
+
+    @Test
+    void memoryUsageEndpointOnlyRecordsUsageAndNeverTouchesTheHistory() {
+        PublicConversationService conversations = mock(PublicConversationService.class);
+        PublicConversationHistoryStore history = mock(PublicConversationHistoryStore.class);
+        ConversationThreadService threads = mock(ConversationThreadService.class);
+        ConversationUsageService usage = mock(ConversationUsageService.class);
+        InternalPublicConversationController controller =
+                new InternalPublicConversationController(conversations, history, threads, usage);
+        PublicConversationRuntimeBundleVO bundle = bundle(true);
+        when(conversations.runtimeBundle("c")).thenReturn(bundle);
+        Map<String, Object> item = new HashMap<>();
+        item.put("turn_id", "memory-1");
+        // 运行时就算传了别的类型，接口也按提炼记忆记。
+        item.put("usage", Map.of("usage_type", "reply", "input_mode", "text", "prompt_tokens", 41));
+
+        Map<String, Object> result = controller.usage("c", item).getData();
+
+        assertTrue(result.isEmpty());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> recorded = ArgumentCaptor.forClass(Map.class);
+        verify(usage).record(eq(bundle), recorded.capture());
+        Map<?, ?> stored = (Map<?, ?>) recorded.getValue().get("usage");
+        assertEquals("memory", stored.get("usage_type"));
+        assertEquals("memory", stored.get("input_mode"));
+        assertEquals(41, stored.get("prompt_tokens"));
+        assertEquals("memory-1", recorded.getValue().get("turn_id"));
+        verifyNoInteractions(history, threads);
+    }
+
+    @Test
+    void memoryUsageIsRecordedSeparatelyWithoutCountingAsATurn() {
+        limit("200");
+        Map<String, Object> item = turn();
+        item.put("usage", Map.of("usage_type", "memory", "input_mode", "memory",
+                "prompt_tokens", 41, "completion_tokens", 7));
+
+        assertEquals(200, service.record(bundle(true), item));
+
+        ArgumentCaptor<ConversationUsageEntity> saved = ArgumentCaptor.forClass(ConversationUsageEntity.class);
+        verify(dao).insert(saved.capture());
+        assertEquals("memory", saved.getValue().getUsageType());
+        assertEquals("memory", saved.getValue().getInputMode());
+    }
+
+    @Test
+    void turnCountsActiveUsersAndLatencyIgnoreMemoryUsageRows() throws Exception {
+        String[][] queries = {
+                { "countFirstPartyTurns", select(ConversationUsageDao.class, "countFirstPartyTurns") },
+                { "activeDays", select(AnalyticsDao.class, "activeDays") },
+                { "firstTextTimes", select(AnalyticsDao.class, "firstTextTimes") },
+        };
+        for (String[] query : queries) {
+            assertTrue(query[1].contains("usage_type = 'reply'"), query[0]);
+        }
+        String summary = select(ConversationUsageDao.class, "dailySummary");
+        assertTrue(summary.contains("SUM(usage_type = 'reply' AND input_mode <> 'opening') AS turns"));
+        assertTrue(summary.contains("CASE WHEN usage_type = 'reply' AND input_mode <> 'opening' THEN user_id END"));
+        assertTrue(summary.contains("CASE WHEN usage_type = 'reply' AND input_mode <> 'opening' THEN first_text_ms END"));
+        String top = select(ConversationUsageDao.class, "topUsers");
+        assertTrue(top.contains("SUM(usage_type = 'reply' AND input_mode <> 'opening') AS turns"));
+    }
+
+    private static String select(Class<?> type, String method) {
+        for (java.lang.reflect.Method candidate : type.getMethods()) {
+            if (candidate.getName().equals(method)) {
+                return String.join("", candidate.getAnnotation(Select.class).value());
+            }
+        }
+        throw new IllegalArgumentException(method);
     }
 
     private void limit(String value) {

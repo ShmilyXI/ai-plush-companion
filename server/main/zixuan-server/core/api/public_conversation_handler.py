@@ -538,6 +538,9 @@ class PublicConversationHandler:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            drain = getattr(session, "drain_memory_tasks", None)
+            if callable(drain):
+                await drain()
             self.service.close(conversation_id)
         return ws
 
