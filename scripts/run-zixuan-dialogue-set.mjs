@@ -135,9 +135,23 @@ async function createRole(templateId) {
   return result.data.id
 }
 
-async function memoryCount(agentId) {
-  const result = await web(`/api/memories?agentId=${encodeURIComponent(agentId)}`)
-  return result.ok && Array.isArray(result.data) ? result.data.length : null
+/**
+ * 新会话建立时服务端会接上的东西：这个角色最近的对话（最多 20 轮）和记下的事。
+ * 读的是网页端的对话记录和记忆接口，和服务端恢复会话时读的是同一份数据。
+ * 实时连接里的 conversation.history 只返回当前会话自己的记录，新会话总是空的，不能拿来数这个。
+ */
+const MAX_RESTORED_TURNS = 20
+async function threadState(agentId) {
+  const id = encodeURIComponent(agentId)
+  const [history, memories] = await Promise.all([web(`/api/history?agentId=${id}`), web(`/api/memories?agentId=${id}`)])
+  // 和服务端 seed_history 的筛法一致：要有回复，并且有用户那句话或者是开场白。
+  const turns = history.ok && Array.isArray(history.data)
+    ? history.data.filter((item) => String(item?.reply || '').trim() && (String(item?.text || '').trim() || item?.opening === true)).length
+    : null
+  return {
+    historyTurns: turns === null ? null : Math.min(turns, MAX_RESTORED_TURNS),
+    memories: memories.ok && Array.isArray(memories.data) ? memories.data.length : null,
+  }
 }
 
 /** 打开一个实时连接。消息按到达顺序排队，nextEvent 按条件取。 */
@@ -204,17 +218,10 @@ async function requestOpening(link, caseId) {
 }
 
 async function runSegment(testCase, segment, agentId, segmentIndex) {
-  const memoriesBefore = segment.newConversation ? await memoryCount(agentId) : undefined
+  const restored = await threadState(agentId)
   const link = await connect(agentId)
   try {
     await link.nextEvent((event) => event.type === 'session.ready', timeoutMs)
-    // 会话建立时接上的历史就是服务端放进上下文的那些（最多 20 轮）。
-    link.send({ type: 'conversation.history', limit: 50 })
-    const history = await link.nextEvent((event) => event.type === 'conversation.history', timeoutMs)
-    const restored = {
-      historyTurns: Array.isArray(history?.details?.items) ? history.details.items.length : null,
-      ...(memoriesBefore === undefined ? {} : { memories: memoriesBefore }),
-    }
     const opening = segment.requestOpening ? await requestOpening(link, testCase.id) : undefined
     const results = []
     for (let index = 0; index < segment.turns.length; index += 1) {
