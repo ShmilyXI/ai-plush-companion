@@ -14,7 +14,9 @@
 
 - 这一步在后台进行，不影响回复和语音的速度。
 - 用户这句话太短（不到 6 个字）或者只有标点时不提炼，省一次模型调用。
-- 提示词要求不记寒暄和一时的情绪、不记猜测、不记证件号和密码这类信息。这只是对模型的要求，不是保证。
+- 值得记的有三类：稳定的个人信息（称呼、身边的人和宠物、工作、喜好）、正在经历或计划的事、明确说过的愿望和顾虑。正在经历的事连日期一起记，例如“用户12月3日工作上出了差错，加班到很晚，很烦躁”；用户说“下周三”这类相对时间时记成“12月3日说下周三……”，不让模型自己换算。为此提炼时会告诉模型今天是几月几日星期几。
+- 不记寒暄附和、没有具体事情的情绪（“突然有点烦”）、只和眼下有关的小细节、用户问角色的问题和一次性的小请求、猜测，也不记证件号和密码这类信息。情绪是某件具体的事引起的，记那件事。这只是对模型的要求，不是保证。
+- 以前的提示词把“正在经历的事”列为值得记，又说“一时的情绪、只和眼下这句话有关的细节”不记，“今天项目出了岔子，我忙到很晚，心里特别烦”被判成了空，隔天只能靠最近 20 轮对话记录接上。固定的提炼输入在 `zixuan-server/tests/fixtures/memory_extraction_cases.json`（值得记 7 条、不该记 6 条，都是合成句子），改提炼提示词前后用 `zixuan-server/scripts/check_memory_extraction.py` 对真实模型各跑一遍做对比，每条一次模型调用。
 - 已经记得的事不重复记：对话服务先比对一遍，manager-api 保存时再比对一遍，比对时不看空白和标点。
 - 模型的输出格式不对、保存失败时什么都不记，对话照常进行，但会留一行日志（见下文）。
 - 提炼用单独的模型实例，不会把主回复记下的 token 用量覆盖掉。
@@ -50,7 +52,8 @@
 | `conversation_restored ... history_turns=N memories=M remembers=True` | 新会话接上了几轮历史、几条记忆，这次会不会提炼 |
 | `conversation_restore_failed ... kind=history\|memory error_type=...` | 取历史或取记忆失败，两者互不影响 |
 | `memory_write_succeeded ... extracted=N added=M` | 提炼出 N 条，manager-api 实际新增 M 条（重复的不算） |
-| `memory_extraction_completed ... extracted=0 output=empty` | 模型认为这一轮没什么可记 |
+| `memory_extraction_completed ... extracted=0 output=empty` | 模型输出了 `[]`，认为这一轮没什么可记 |
+| `memory_extraction_completed ... extracted=0 output=blank` | 模型什么都没输出，要查模型或 provider（比如只在思考里作答） |
 | `memory_extraction_completed ... extracted=0 output=known` | 提出来的都已经记得 |
 | `memory_extraction_completed ... extracted=0 output=invalid` | 模型输出不是 JSON 数组 |
 | `memory_extraction_failed ... stage=llm error_type=...` | 提炼的模型调用失败 |

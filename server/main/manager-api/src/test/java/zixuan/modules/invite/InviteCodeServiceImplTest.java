@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.when;
 import java.util.Date;
 import java.util.List;
 
+import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,7 +87,7 @@ class InviteCodeServiceImplTest {
                     assertThrows(RenException.class, () -> service.requireUsable("abcd2345")).getCode());
         }
         service.requireUsable("abcd2345");
-        verify(codeDao, never()).consume(any());
+        verify(codeDao, never()).consume(any(), any());
     }
 
     @Test
@@ -93,7 +95,7 @@ class InviteCodeServiceImplTest {
     void redeemConsumesAtomicallyAndRecordsWhoUsedIt() {
         InviteCodeEntity entity = code(1, 5, 1, null);
         entity.setId("code-1");
-        when(codeDao.consume("ABCD2345")).thenReturn(1);
+        when(codeDao.consume(eq("ABCD2345"), any(Date.class))).thenReturn(1);
         when(codeDao.selectOne(any(Wrapper.class))).thenReturn(entity);
 
         service.redeem(" abcd2345 ", 9L);
@@ -105,8 +107,34 @@ class InviteCodeServiceImplTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void redeemComparesExpiryWithTheCurrentTimeFromJavaNotTheDatabaseClock() {
+        when(codeDao.consume(eq("ABCD2345"), any(Date.class))).thenReturn(1);
+        when(codeDao.selectOne(any(Wrapper.class))).thenReturn(code(1, 5, 1, null));
+        long before = System.currentTimeMillis();
+
+        service.redeem("ABCD2345", 9L);
+
+        ArgumentCaptor<Date> now = ArgumentCaptor.forClass(Date.class);
+        verify(codeDao).consume(eq("ABCD2345"), now.capture());
+        long after = System.currentTimeMillis();
+        assertTrue(now.getValue().getTime() >= before && now.getValue().getTime() <= after);
+    }
+
+    @Test
+    void consumeSqlDoesNotUseTheDatabaseSessionClock() throws NoSuchMethodException {
+        // expire_date 由 Java 写入并按 serverTimezone=UTC 存；NOW() 是 MySQL 会话时区（上海），
+        // 两者比较会让邀请码早 8 小时失效。比较的另一边必须同样由 Java 传入。
+        String sql = String.join(" ", InviteCodeDao.class.getMethod("consume", String.class, Date.class)
+                .getAnnotation(Update.class).value());
+        assertTrue(sql.contains("expire_date > #{now}"), sql);
+        assertFalse(sql.toUpperCase().contains("NOW()"), sql);
+        assertFalse(sql.toUpperCase().contains("CURRENT_TIMESTAMP"), sql);
+    }
+
+    @Test
     void redeemFailsWhenTheLastSlotWasTakenConcurrently() {
-        when(codeDao.consume("ABCD2345")).thenReturn(0);
+        when(codeDao.consume(eq("ABCD2345"), any(Date.class))).thenReturn(0);
 
         RenException error = assertThrows(RenException.class, () -> service.redeem("ABCD2345", 9L));
 

@@ -69,7 +69,7 @@ public class InviteCodeServiceImpl implements InviteCodeService {
         if (normalized == null) {
             throw new RenException(ErrorCode.INVITE_CODE_REQUIRED);
         }
-        if (userId == null || codeDao.consume(normalized) != 1) {
+        if (userId == null || codeDao.consume(normalized, new Date()) != 1) {
             throw new RenException(ErrorCode.INVITE_CODE_INVALID);
         }
         InviteCodeEntity entity = codeDao.selectOne(new QueryWrapper<InviteCodeEntity>().eq("code", normalized));

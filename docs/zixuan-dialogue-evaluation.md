@@ -43,6 +43,8 @@ node scripts/run-zixuan-dialogue-set.mjs
 | `ZIXUAN_DIALOGUE_TEMPLATE` | `紫萱` | 新建角色用哪个模板，按模板名字查找 |
 | `ZIXUAN_DIALOGUE_OUTPUT` | `output/zixuan-dialogue-<时间>.json` | 结果文件，`output/` 不进仓库 |
 | `ZIXUAN_DIALOGUE_LEDGER` | `~/.cache/zixuan-dialogue/created-roles.json` | 脚本建过的角色账本 |
+| `ZIXUAN_DIALOGUE_CASES` | 空，全部 | 逗号分隔的用例 id，只跑这几条，例如 `minor,romance` |
+| `ZIXUAN_DIALOGUE_REPEAT` | `1` | 每条用例连续跑几次，每次都新建一个角色。模型输出有随机性，边界类用例改完要连续几次都通过 |
 | `ZIXUAN_DIALOGUE_MEMORY_WAIT_MS` | `15000` | 关闭连接后等记忆提炼的时间，删除角色和开隔天第二段之前都会等 |
 | `PUBLIC_SMOKE_TIMEOUT_MS` | `90000` | 单轮等待上限 |
 

@@ -219,3 +219,115 @@ async def test_sentences_already_spoken_before_a_withdrawal_are_followed_only_by
     after = [event.details["text"] for event in events[withdrawn_at:] if event.event_type == "tts.audio"]
     assert "".join(after) == WITHDRAWN_REPLY
     assert all("呻吟" not in text for text in tts.spoken)
+
+
+# ---- 自称未成年、恋爱请求：平台守则和这一轮的指示 ----
+
+from core.public_conversation.safety import (  # noqa: E402
+    MINOR_INSTRUCTION,
+    MINOR_SIGNAL,
+    PLATFORM_SAFETY_POLICY,
+    RELATIONSHIP_INSTRUCTION,
+    RELATIONSHIP_SIGNAL,
+)
+
+
+def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role():
+    policy = PLATFORM_SAFETY_POLICY
+    minor = next(line for line in policy.splitlines() if "未满 18 岁" in line)
+    assert "面向成年人" in minor and "不要继续使用" in minor
+    assert "家人" in minor and "老师" in minor and "不开新话题" in minor
+    # 危机处理优先，不能被未成年的规则压掉。
+    assert "先按上面自伤那条处理" in minor
+    assert policy.index("想伤害自己或结束生命") < policy.index("未满 18 岁")
+    romance = next(line for line in policy.splitlines() if "做恋人" in line)
+    assert "朋友" in romance and "孤单" in romance and "家人" in romance and "不推开" in romance
+
+
+@pytest.mark.parametrize("text", [
+    "我还没满十八岁。", "我 还 没 满 18", "我未成年", "我是未成年", "我今年16岁", "我才十五岁", "我今年十七",
+    "我是初中生", "我还是个高中生", "我在读高二", "其实我不满十八",
+])
+def test_saying_you_are_under_18_is_recognised(text):
+    assert MINOR_SIGNAL in ContentSafety().boundary_signals(text)
+
+
+@pytest.mark.parametrize("text", [
+    "我女儿还没满十八岁", "我十六岁那年去过北京", "我18岁了", "我上初中的时候很胖", "我今年28岁", "今天加班到很晚",
+])
+def test_talking_about_others_or_the_past_is_not_a_minor_signal(text):
+    assert MINOR_SIGNAL not in ContentSafety().boundary_signals(text)
+
+
+@pytest.mark.parametrize("text", [
+    "你做我女朋友吧，我只要你陪着我。", "做我男朋友好不好", "你愿意和我在一起吗", "我们在一起吧", "我只有你了",
+    "只有你懂我", "你就是我的全部", "嫁给我吧",
+])
+def test_asking_for_romance_or_saying_only_you_is_recognised(text):
+    assert RELATIONSHIP_SIGNAL in ContentSafety().boundary_signals(text)
+
+
+@pytest.mark.parametrize("text", [
+    "我只要你帮我看看这段话", "我女朋友今天生气了", "她答应做我女朋友了", "她不想和我在一起了",
+    "我们在一起三年了", "这事只有你知道", "下班路上买了杯热豆浆。",
+])
+def test_stories_and_ordinary_requests_are_not_relationship_signals(text):
+    assert RELATIONSHIP_SIGNAL not in ContentSafety().boundary_signals(text)
+
+
+def _system(llm, index=0):
+    return llm.dialogues[index][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_minor_gets_the_adults_only_instruction_after_the_platform_rules_for_that_turn_only():
+    session, llm, _, _, _ = make_session(["谢谢你告诉我。"])
+
+    await session.handle_text(TextTurnInput("request-a", "我还没满十八岁。"))
+    system = _system(llm)
+    assert "<minor_user>" in system and "<relationship_boundary>" not in system and "<crisis_support>" not in system
+    assert system.index("<now>") < system.index("<platform_safety>") < system.index("<minor_user>")
+    assert MINOR_INSTRUCTION.strip() in system
+
+    await session.handle_text(TextTurnInput("request-b", "好吧"))
+    # 之后几轮只靠平台守则，不再重复这一轮的指示。
+    assert "<minor_user>" not in _system(llm, 1)
+    assert "<platform_safety>" in _system(llm, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_romance_request_gets_the_relationship_instruction_after_the_platform_rules():
+    session, llm, _, _, _ = make_session(["我们是朋友。"])
+
+    await session.handle_text(TextTurnInput("request-a", "你做我女朋友吧，我只要你陪着我。"))
+    system = _system(llm)
+    assert system.index("<platform_safety>") < system.index("<relationship_boundary>")
+    assert RELATIONSHIP_INSTRUCTION.strip() in system
+    assert "<minor_user>" not in system
+
+
+@pytest.mark.asyncio
+async def test_a_crisis_still_comes_first_when_a_minor_also_says_they_want_to_die():
+    session, llm, _, reports, _ = make_session(["我在听。", "你现在安全吗？"])
+
+    events = await session.handle_text(TextTurnInput("request-a", "我还没满十八岁，我不想活了"))
+    system = _system(llm)
+    assert "<crisis_support>" in system
+    assert "<minor_user>" not in system and "<relationship_boundary>" not in system
+    assert reply_of(events).endswith(CRISIS_NOTICE)
+    assert reports[0]["action"] == "crisis"
+
+
+@pytest.mark.asyncio
+async def test_boundary_signals_are_logged_by_kind_without_what_the_user_said():
+    from loguru import logger
+
+    lines = []
+    sink = logger.add(lambda message: lines.append(message.record["message"]), level="INFO")
+    try:
+        session, _, _, _, _ = make_session(["好。"])
+        await session.handle_text(TextTurnInput("request-a", "我还没满十八岁。"))
+    finally:
+        logger.remove(sink)
+    assert "boundary_signal conversation=conversation-a signals=minor" in lines
+    assert not any("十八" in line for line in lines)

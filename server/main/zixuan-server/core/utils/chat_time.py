@@ -37,8 +37,12 @@ def _day_part(hour: int) -> str:
     return "深夜"
 
 
+def describe_day(now: datetime) -> str:
+    return f"{now.month}月{now.day}日{_WEEKDAYS[now.weekday()]}"
+
+
 def describe_moment(now: datetime) -> str:
-    return f"{now.month}月{now.day}日{_WEEKDAYS[now.weekday()]}{_day_part(now.hour)}{now.hour}点"
+    return f"{describe_day(now)}{_day_part(now.hour)}{now.hour}点"
 
 
 def describe_gap(seconds: float) -> str:

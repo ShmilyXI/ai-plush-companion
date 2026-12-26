@@ -101,6 +101,7 @@
 - 管理台的留存、首字耗时按 `usage_date` 算天，注册时间在 Java 里按 Asia/Shanghai 折算，不受影响。
 - `docs/trial-metrics.sql` 的第 1、2、5 条按 `usage_date` 和 `event_date` 算天，不受影响。第 3 条只在 `ai_conversation_usage` 一张表里算时间差，两端时区相同，不受影响。
 - `docs/trial-metrics.sql` 筛选试用用户时用 `ai_invite_code_use.used_at` 和上海日期 `@trial_start` 比较。`used_at` 是 UTC，试用第一天上海时间 0 点到 8 点注册的人会被漏掉，查询里已经先把 `@trial_start` 换算成 UTC 再比较。
+- 邀请码的 `ai_invite_code.expire_date` 也是 Java 写入的 UTC 时间。占用名额的 SQL 以前写的是 `expire_date > NOW()`，邀请码会比设定的时间早 8 小时失效；现在改成和 Java 传入的当前时间比较，经过同一层换算，已有的和新建的邀请码都按设定的时刻失效。管理台生成邀请码时发的是 ISO-8601 的 UTC 时间，以前全局的 Jackson 配置只认 `yyyy-MM-dd HH:mm:ss`，带失效时间的邀请码根本生成不了；现在这个字段两种格式都接受，不带时区的按北京时间。
 - 手写查询时，不要拿 UTC 列直接取 `DATE()` 当上海日期，也不要和 `ai_client_event.created_at` 直接相减。需要上海时间时用 `created_at + INTERVAL 8 HOUR`。
 
 ## 尚未处理

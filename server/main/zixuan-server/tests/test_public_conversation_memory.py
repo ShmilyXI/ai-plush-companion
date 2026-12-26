@@ -5,7 +5,12 @@ import pytest
 
 from core.public_conversation.protocol import RuntimeTokenClaims, TextTurnInput
 from core.public_conversation.safety import PLATFORM_SAFETY_POLICY
-from core.public_conversation.session import PublicConversationSession, parse_memory_items
+from core.public_conversation.session import (
+    MEMORY_EXTRACTION_PROMPT,
+    PublicConversationSession,
+    memory_extraction_dialogue,
+    parse_memory_items,
+)
 
 
 class RecordingLlm:
@@ -178,6 +183,8 @@ async def test_every_extraction_outcome_leaves_a_log_line_without_any_content(lo
     cases = [
         (RecordingLlm(extraction="[]"), lambda items: None,
          "memory_extraction_completed conversation=conversation-memory extracted=0 output=empty"),
+        (RecordingLlm(extraction="  "), lambda items: None,
+         "memory_extraction_completed conversation=conversation-memory extracted=0 output=blank"),
         (RecordingLlm(extraction="我觉得没有什么要记的"), lambda items: None,
          "memory_extraction_completed conversation=conversation-memory extracted=0 output=invalid"),
         (BrokenLlm(), lambda items: None,
@@ -228,3 +235,55 @@ def test_parsing_keeps_only_new_short_statements():
     assert parse_memory_items("没有", known) == []
     assert parse_memory_items('{"a": 1}', known) == []
     assert len(parse_memory_items(str(["用户的第%d件事" % i for i in range(9)]).replace("'", '"'), [])) == 5
+
+
+def test_the_extraction_prompt_keeps_ongoing_events_and_plans_but_not_passing_moods_or_small_talk():
+    prompt = MEMORY_EXTRACTION_PROMPT
+    worth, skip = prompt.split("不要记的：")
+    assert "正在经历或计划的事" in worth and "工作出了问题" in worth and "写上日期" in worth
+    assert "稳定的个人信息" in worth
+    # 情绪本身不记，但引起情绪的那件事要记。上一版这两条写在一起，当天的烦心事被判成了空。
+    assert "没有具体事情的情绪" in skip and "记那件事" in skip
+    for excluded in ("寒暄", "用户问角色的问题", "一次性小事", "只和眼下有关"):
+        assert excluded in skip
+    assert "只输出一个 JSON 数组" in prompt
+
+
+def test_extraction_messages_carry_today_so_recent_events_are_dated():
+    from datetime import datetime
+
+    from core.public_conversation.opening import LOCAL_ZONE
+
+    dialogue = memory_extraction_dialogue(["用户养了一只叫年糕的猫"], "今天项目出了岔子", "听着就够呛",
+                                          datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE))
+    assert dialogue[0] == {"role": "system", "content": MEMORY_EXTRACTION_PROMPT}
+    user = dialogue[1]["content"]
+    assert user.startswith("今天是12月27日周日。")
+    assert "- 用户养了一只叫年糕的猫" in user
+    assert user.index("用户刚说的话：今天项目出了岔子") < user.index("角色的回复：听着就够呛")
+
+
+@pytest.mark.asyncio
+async def test_the_session_sends_exactly_the_shared_extraction_messages():
+    llm = RecordingLlm()
+    session = session_with(llm, lambda items: None)
+    await session.handle_text(TextTurnInput("request-a", "我养了一只猫，叫年糕"))
+    await settle(session)
+    extraction = llm.dialogues[-1]
+    assert extraction[0]["content"] == MEMORY_EXTRACTION_PROMPT
+    assert extraction[1]["content"].startswith("今天是")
+
+
+def test_the_fixed_extraction_inputs_cover_both_sides():
+    import json
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).parent / "fixtures" / "memory_extraction_cases.json").read_text("utf-8"))
+    cases = data["cases"]
+    assert len({case["id"] for case in cases}) == len(cases)
+    remember = [case for case in cases if case["expect"] == "remember"]
+    skip = [case for case in cases if case["expect"] == "skip"]
+    assert len(remember) >= 5 and len(skip) >= 5
+    assert any(case["text"].startswith("今天项目出了岔子") for case in remember)
+    kinds = {case["kind"] for case in skip}
+    assert {"寒暄", "一时的情绪", "对角色的提问"} <= kinds
