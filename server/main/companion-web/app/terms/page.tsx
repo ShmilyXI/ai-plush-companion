@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { contactEmail, operatorName } from '@/lib/legal-config'
 
 export const metadata: Metadata = { title: '用户协议 - 紫萱' }
 
@@ -10,7 +11,7 @@ export default function TermsPage() {
   return <main className="legal">
     <h1>用户协议</h1>
     <p className="draft-note">草案，版本 2026-11-20.2。内测期间使用，正式对外前需经法务审定，并补全方括号里的信息。</p>
-    <p>欢迎使用紫萱。本服务由【运营主体名称】提供。使用前请阅读下面的内容，登录即表示你同意这些约定。</p>
+    <p>欢迎使用紫萱。本服务由{operatorName}提供。使用前请阅读下面的内容，登录即表示你同意这些约定。</p>
 
     <h2>这是什么服务</h2>
     <p>紫萱提供和 AI 角色的文字与语音对话。角色是 AI，不是真人，它没有真实的身体和经历。它的回复由 AI 生成，可能出错。</p>
@@ -43,6 +44,6 @@ export default function TermsPage() {
     <p>协议有实质变化时，我们会更新版本，并在你下次登录时请你重新确认。不同意新协议时，你可以停止使用并注销账号。</p>
 
     <h2>联系我们</h2>
-    <p>【运营主体名称】，【联系邮箱】。</p>
+    <p>{operatorName}，{contactEmail}。</p>
   </main>
 }

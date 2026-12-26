@@ -98,6 +98,23 @@ class CompanionSchemaContractTest {
     }
 
     @Test
+    void allPresetVoicesMigrationRegistersRollbackAndGuardsEditedVoices() throws Exception {
+        String sql = resource("/db/changelog/202612261200.sql");
+        String rollbackSql = resource("/db/changelog/202612261200-rollback.sql");
+        String master = resource("/db/changelog/db.changelog-master.yaml");
+        assertTrue(master.contains("id: 202612261200"));
+        assertTrue(master.contains("path: classpath:db/changelog/202612261200.sql"));
+        assertTrue(master.contains("path: classpath:db/changelog/202612261200-rollback.sql"));
+        assertTrue(sql.contains("SET `tts_model_id` = 'TTS_DoubaoSeedTTS2'"));
+        assertTrue(sql.contains("`tts_model_id` = 'TTS_EdgeTTS'"));
+        assertTrue(sql.contains("`is_enabled` = 1"));
+        assertTrue(sql.contains("TTS_DoubaoSeedTTS2_006"));
+        assertTrue(sql.contains("TTS_DoubaoSeedTTS2_026"));
+        assertTrue(rollbackSql.contains("SET `tts_model_id` = 'TTS_EdgeTTS'"));
+        assertTrue(rollbackSql.contains("TTS_EdgeTTS0012"));
+    }
+
+    @Test
     void wakeWordMigrationCopiesDeviceIdCharsetAndCollationForForeignKeyCompatibility() throws Exception {
         String sql = resource("/db/changelog/202608132300.sql");
 

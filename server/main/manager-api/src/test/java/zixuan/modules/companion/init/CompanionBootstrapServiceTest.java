@@ -137,13 +137,11 @@ class CompanionBootstrapServiceTest {
         zixuan.modules.timbre.dao.TimbreDao voices = mock(zixuan.modules.timbre.dao.TimbreDao.class);
         zixuan.modules.timbre.entity.TimbreEntity edgeVoice = new zixuan.modules.timbre.entity.TimbreEntity();
         edgeVoice.setTtsModelId("TTS_EdgeTTS");
-        // 云希、晓伊在这个部署里存在；枫糖的双语音色艾玛没有，沿用默认音色。
-        when(voices.selectById("TTS_EdgeTTS0003")).thenReturn(edgeVoice);
-        when(voices.selectById("TTS_EdgeTTS0005")).thenReturn(edgeVoice);
-        // 年糕写明了用豆包语音的甜美悦悦：豆包启用着、音色也在，就连模型一起换过去。
+        // 预设角色的新默认音色在豆包 SeedTTS 2.0 中存在。
         zixuan.modules.timbre.entity.TimbreEntity doubaoVoice = new zixuan.modules.timbre.entity.TimbreEntity();
         doubaoVoice.setTtsModelId("TTS_DoubaoSeedTTS2");
-        when(voices.selectById("TTS_DoubaoSeedTTS2_029")).thenReturn(doubaoVoice);
+        when(voices.selectById(org.mockito.ArgumentMatchers.argThat(id -> id instanceof String && ((String) id).startsWith("TTS_DoubaoSeedTTS2_"))))
+                .thenReturn(doubaoVoice);
         zixuan.modules.model.dao.ModelConfigDao models = mock(zixuan.modules.model.dao.ModelConfigDao.class);
         zixuan.modules.model.entity.ModelConfigEntity doubao = new zixuan.modules.model.entity.ModelConfigEntity();
         doubao.setModelType("TTS");
@@ -166,19 +164,18 @@ class CompanionBootstrapServiceTest {
                 .filter(item -> code.equals(item.getAgentCode())).findFirst().orElseThrow();
         AgentTemplateEntity ache = byCode.apply("ache-companion");
         org.junit.jupiter.api.Assertions.assertEquals("阿澈", ache.getAgentName());
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS0005", ache.getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_019", ache.getTtsVoiceId());
         org.junit.jupiter.api.Assertions.assertEquals("llm-default", ache.getLlmModelId());
         org.junit.jupiter.api.Assertions.assertTrue(ache.getSystemPrompt().contains("结构化情绪协议"));
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS0003", byCode.apply("xiaoman-companion").getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_008", byCode.apply("xiaoman-companion").getTtsVoiceId());
         AgentTemplateEntity niangao = byCode.apply("niangao-companion");
         org.junit.jupiter.api.Assertions.assertEquals("年糕", niangao.getAgentName());
         org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2", niangao.getTtsModelId());
         org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_029", niangao.getTtsVoiceId());
-        // 其余预设还是默认语音合成（Edge）下的音色。
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS", byCode.apply("xiaoman-companion").getTtsModelId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2", byCode.apply("xiaoman-companion").getTtsModelId());
         AgentTemplateEntity jiangyu = byCode.apply("jiangyu-companion");
         org.junit.jupiter.api.Assertions.assertEquals("江屿", jiangyu.getAgentName());
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS0005", jiangyu.getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_012", jiangyu.getTtsVoiceId());
         AgentTemplateEntity xiaole = byCode.apply("xiaole-companion");
         org.junit.jupiter.api.Assertions.assertEquals("小乐", xiaole.getAgentName());
         org.junit.jupiter.api.Assertions.assertTrue(xiaole.getSystemPrompt().contains("《老街坊故事集》"));
@@ -187,7 +184,7 @@ class CompanionBootstrapServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("苏念", byCode.apply("sunian-companion").getAgentName());
         AgentTemplateEntity maple = byCode.apply("maple-companion");
         org.junit.jupiter.api.Assertions.assertEquals("枫糖", maple.getAgentName());
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS0001", maple.getTtsVoiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_026", maple.getTtsVoiceId());
         org.junit.jupiter.api.Assertions.assertEquals("运营改过的人设", edited.getSystemPrompt());
     }
 
@@ -237,7 +234,7 @@ class CompanionBootstrapServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("friend", CompanionPresetRoles.relationModeOf("unknown-role"));
         CompanionPresetRoles.Preset sunian = CompanionPresetRoles.SUNIAN;
         org.junit.jupiter.api.Assertions.assertEquals("template-sunian", sunian.id());
-        org.junit.jupiter.api.Assertions.assertEquals("TTS_EdgeTTS0001", sunian.voiceId());
+        org.junit.jupiter.api.Assertions.assertEquals("TTS_DoubaoSeedTTS2_027", sunian.voiceId());
         for (String rule : new String[] { "普通朋友", "这句我要记下来", "去吧，回来再跟我说" }) {
             org.junit.jupiter.api.Assertions.assertTrue(sunian.systemPrompt().contains(rule), "苏念 must keep: " + rule);
         }
