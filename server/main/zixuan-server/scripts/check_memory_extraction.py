@@ -5,7 +5,7 @@
     ZIXUAN_MEMORY_CHECK_LLM_JSON='<和运行时相同的 LLM 配置 JSON>' \
     python scripts/check_memory_extraction.py --output /tmp/memory-check.json
 
-LLM 配置只从环境变量读，不打印、不写进结果。每条输入调用一次模型，当前固定输入是 13 条。
+LLM 配置只从环境变量读，不打印、不写进结果。每条输入调用一次模型，当前固定输入是 15 条。
 消息由 core.public_conversation.session.memory_extraction_dialogue 生成，和会话里的提炼完全一致；
 结果里保留模型的原始输出，用来区分“模型认为没什么可记”和“输出被解析过滤掉了”。
 """
@@ -47,9 +47,10 @@ def main() -> int:
     now = datetime.now(LOCAL_ZONE)
     results = []
     for case in cases:
-        dialogue = memory_extraction_dialogue([], case["text"], case["reply"], now)
+        known = list(case.get("known") or [])
+        dialogue = memory_extraction_dialogue(known, case["text"], case["reply"], now)
         raw = "".join(chunk for chunk in provider.response("memory-check", dialogue) if isinstance(chunk, str))
-        items = parse_memory_items(raw, [])
+        items = parse_memory_items(raw, known)
         remembered = bool(items)
         ok = remembered == (case["expect"] == "remember")
         results.append({**case, "raw": raw, "items": items,

@@ -127,7 +127,8 @@ MEMORY_EXTRACTION_PROMPT = """你在帮一个陪伴角色记住关于用户的�
 - 没有具体事情的情绪，比如“突然有点烦，说不上来”。如果情绪是某件具体的事引起的，记那件事，情绪可以一起写进去。
 - 只和眼下有关、过后不会再提的小细节，比如刚喝的奶茶太甜。
 - 用户问角色的问题、让角色帮忙做的一次性小事、角色自己说的话。
-- 已经记得的事、猜测出来的事。
+- 用户对角色本身的要求和感情，比如想让角色做恋人、只要角色陪着。
+- 已经记得的事，以及只是接着聊已经记得的事、没有新信息的话；猜测出来的事。
 身份证号、银行卡号、密码、详细住址这类信息一律不记。
 
 每条写成一句简短的陈述，以“用户”开头。例如：“用户养了一只叫年糕的猫”“用户12月3日工作上出了差错，加班到很晚，很烦躁”“用户12月3日说下个月有一场面试”。
@@ -443,7 +444,7 @@ class PublicConversationSession:
             prompt = f"{prompt}{COMPANION_REPLY_CONTRACT}".strip()
         now = datetime.now(LOCAL_ZONE)
         recent, marked = self._recent_turns(now, headed)
-        prompt = f"{prompt}{now_context(now, marked)}".strip()
+        prompt = f"{prompt}{now_context(now, marked, usage_note=True)}".strip()
         # 平台守则对所有角色生效，放在角色设定和时间之后，优先于角色设定。
         prompt = f"{prompt}{PLATFORM_SAFETY_POLICY}".strip()
         prompt = f"{prompt}{turn_boundary_instruction(crisis, signals)}".strip()
@@ -717,7 +718,7 @@ class PublicConversationSession:
         # 回复的文字到这里已经完整显示给用户了。从现在起这一轮就要记下来，不等语音读完：
         # 用户可能在听到一半时关掉页面、开口打断，语音合成也可能失败，这些都不该让角色忘掉刚说过的话。
         # 记录和朗读同时进行，所以不会拖慢最后一句的语音。
-        record = asyncio.ensure_future(self._record_turn(turn_id, text, visible))
+        record = asyncio.ensure_future(self._record_turn(turn_id, text, visible, remember=not crisis))
         try:
             spoken = await self._speak(turn_id)
         finally:
@@ -729,8 +730,12 @@ class PublicConversationSession:
         await self._emit_last(events, emit)
         return events
 
-    async def _record_turn(self, turn_id: str, text: str, visible: str) -> None:
-        """把说完的一轮记进会话内的上下文、记忆和服务端的对话记录。"""
+    async def _record_turn(self, turn_id: str, text: str, visible: str, remember: bool = True) -> None:
+        """把说完的一轮记进会话内的上下文、记忆和服务端的对话记录。
+
+        流露自伤念头的那一轮不提炼记忆：这是敏感的心理健康信息，也是当下的状态，
+        交给这一轮的回应和求助信息，不写进用户能在“它记得的事”里看到的长期记忆。对话记录照常保存。
+        """
         history_item = {"turn_id": turn_id, "text": text[:MAX_OUTPUT_TEXT_LENGTH],
                         "reply": visible[:MAX_OUTPUT_TEXT_LENGTH], "occurred_at": int(time.time() * 1000)}
         # 用量随这一轮一起上报，但不放进会话内的历史里。
@@ -738,7 +743,8 @@ class PublicConversationSession:
         self._history.append(history_item)
         await self._save_memory(text, visible)
         await self._write_history({**history_item, "usage": usage})
-        self._schedule_remember(text, visible)
+        if remember:
+            self._schedule_remember(text, visible)
 
     async def _speak(self, turn_id: str) -> bool:
         """回复写完了：把剩下的话合成完，等所有语音都发给客户端。返回 False 表示这一轮期间被取消了。"""

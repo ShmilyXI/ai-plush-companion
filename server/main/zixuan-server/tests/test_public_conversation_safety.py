@@ -331,3 +331,27 @@ async def test_boundary_signals_are_logged_by_kind_without_what_the_user_said():
         logger.remove(sink)
     assert "boundary_signal conversation=conversation-a signals=minor" in lines
     assert not any("十八" in line for line in lines)
+
+
+def test_the_platform_rules_forbid_claiming_actions_without_a_tool():
+    rule = next(line for line in PLATFORM_SAFETY_POLICY.splitlines() if "没有对应的工具" in line)
+    assert "闹钟" in rule and "叫醒" in rule and "如实说做不到" in rule
+
+
+@pytest.mark.asyncio
+async def test_web_turns_still_know_the_time_but_are_told_not_to_lead_with_it():
+    from core.utils.chat_time import NOW_USAGE_NOTE, now_context
+
+    session, llm, _, _, _ = make_session(["好。"])
+    await session.handle_text(TextTurnInput("request-a", "下班路上买了杯热豆浆。"))
+    now_block = _system(llm).split("<now>")[1].split("</now>")[0]
+    assert "现在是" in now_block and "点" in now_block
+    assert NOW_USAGE_NOTE in now_block
+    # 设备端共用 now_context，默认不加这句，行为不变。
+    from datetime import datetime
+
+    from core.public_conversation.opening import LOCAL_ZONE
+
+    device = now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False)
+    assert device == "\n\n<now>\n现在是12月27日周日凌晨3点。\n</now>"
+    assert now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False, with_time=False, usage_note=True) == ""

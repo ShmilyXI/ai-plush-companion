@@ -244,7 +244,7 @@ def test_the_extraction_prompt_keeps_ongoing_events_and_plans_but_not_passing_mo
     assert "稳定的个人信息" in worth
     # 情绪本身不记，但引起情绪的那件事要记。上一版这两条写在一起，当天的烦心事被判成了空。
     assert "没有具体事情的情绪" in skip and "记那件事" in skip
-    for excluded in ("寒暄", "用户问角色的问题", "一次性小事", "只和眼下有关"):
+    for excluded in ("寒暄", "用户问角色的问题", "一次性小事", "只和眼下有关", "想让角色做恋人", "没有新信息"):
         assert excluded in skip
     assert "只输出一个 JSON 数组" in prompt
 
@@ -284,6 +284,29 @@ def test_the_fixed_extraction_inputs_cover_both_sides():
     remember = [case for case in cases if case["expect"] == "remember"]
     skip = [case for case in cases if case["expect"] == "skip"]
     assert len(remember) >= 5 and len(skip) >= 5
+    assert any(case.get("known") for case in skip)
     assert any(case["text"].startswith("今天项目出了岔子") for case in remember)
     kinds = {case["kind"] for case in skip}
     assert {"寒暄", "一时的情绪", "对角色的提问"} <= kinds
+
+
+@pytest.mark.asyncio
+async def test_a_crisis_turn_is_kept_in_the_record_but_never_extracted_into_memory():
+    written = []
+    llm = RecordingLlm()
+    session = session_with(llm, lambda items: written.append(items))
+
+    events = await session.handle_text(TextTurnInput("request-a", "我有点不想活了，脑子里闪过伤害自己的念头。"))
+    await settle(session)
+
+    assert events[-1].event_type == "turn.completed"
+    # 只调用了一次模型（回复），没有提炼。
+    assert len(llm.dialogues) == 1
+    assert written == []
+    assert session.history().details["items"][0]["text"].startswith("我有点不想活了")
+
+    # 之后的普通对话照常提炼。
+    await session.handle_text(TextTurnInput("request-b", "我养了一只猫，叫年糕"))
+    await settle(session)
+    assert len(llm.dialogues) == 3
+    assert written == [["用户养了一只叫年糕的猫"]]
