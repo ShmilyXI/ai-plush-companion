@@ -113,6 +113,37 @@ async def test_a_failed_or_malformed_extraction_never_disturbs_the_conversation(
     assert written == []
 
 
+@pytest.mark.asyncio
+async def test_memory_extraction_uses_a_separate_llm_and_reports_usage():
+    writers = []
+    usages = []
+
+    class Metered:
+        def __init__(self, output):
+            self.output = output
+            self.last_usage = None
+
+        def response(self, _session_id, dialogue):
+            if "只输出一个 JSON 数组" in dialogue[0]["content"]:
+                self.last_usage = {"prompt_tokens": 41, "completion_tokens": 7}
+            else:
+                self.last_usage = {"prompt_tokens": 101, "completion_tokens": 11}
+            return iter([self.output])
+
+    llms = [Metered("主回复"), Metered('["用户喜欢散步"]')]
+    session = session_with(llms[0], lambda items: writers.append(items))
+    session._llm_factory = lambda _model: llms.pop(0)
+    session._memory_usage_writer = lambda item: usages.append(item)
+
+    await session.handle_text(TextTurnInput("request-a", "我喜欢每天散步"))
+    await settle(session)
+
+    assert writers == [["用户喜欢散步"]]
+    assert usages[0]["usage"]["usage_type"] == "memory"
+    assert usages[0]["usage"]["prompt_tokens"] == 101
+    assert usages[0]["usage"]["completion_tokens"] == 11
+
+
 def test_parsing_keeps_only_new_short_statements():
     known = ["用户养了一只叫年糕的猫"]
     assert parse_memory_items('好的：["用户养了一只叫年糕的猫。", "用户 在准备面试", 3, ""]', known) == ["用户 在准备面试"]

@@ -76,6 +76,7 @@ class ThreadRuntimeClient(FakeRuntimeClient):
         self.fail = fail
         self.requested = []
         self.written = []
+        self.memory_items = []
 
     async def bundle(self, conversation_id):
         bundle = await super().bundle(conversation_id)
@@ -93,6 +94,11 @@ class ThreadRuntimeClient(FakeRuntimeClient):
 
     async def append_history(self, conversation_id, item):
         self.written.append(item)
+
+    async def memories(self, conversation_id):
+        if self.fail:
+            raise RuntimeError("memory unavailable")
+        return ["用户喜欢散步"]
 
 
 class RecordingLlm:
@@ -140,6 +146,20 @@ async def test_sessions_without_a_thread_or_with_a_failing_store_still_start():
     assert disabled.requested == []
     assert [message["role"] for message in llm.dialogues[0]] == ["system", "user"]
 
+
+@pytest.mark.asyncio
+async def test_memory_restore_failure_does_not_skip_history_restore():
+    client = ThreadRuntimeClient()
+    client.memories = lambda conversation_id: (_ for _ in ()).throw(RuntimeError("memory unavailable"))
+    session, llm = await open_text_session(client)
+
+    await session.handle_text(TextTurnInput("request-a", "我的猫叫什么？"))
+
+    assert "我的猫叫年糕" in llm.dialogues[0][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_sessions_with_a_failing_history_store_still_start():
     failing = ThreadRuntimeClient(fail=True)
     session, llm = await open_text_session(failing)
     events = await session.handle_text(TextTurnInput("request-a", "你好"))

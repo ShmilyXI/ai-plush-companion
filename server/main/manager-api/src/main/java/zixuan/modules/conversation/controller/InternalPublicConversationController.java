@@ -79,6 +79,17 @@ public class InternalPublicConversationController {
         return new Result<Map<String, Object>>().ok(result);
     }
 
+    @org.springframework.web.bind.annotation.PostMapping("/{id}/usage")
+    public Result<Map<String, Object>> usage(@PathVariable String id, @RequestBody Map<String, Object> item) {
+        if (usage == null) return new Result<Map<String, Object>>().ok(Map.of());
+        Map<String, Object> usageItem = new java.util.LinkedHashMap<>(item);
+        usageItem.put("turn_id", item.getOrDefault("turn_id", "memory-" + java.util.UUID.randomUUID()));
+        usageItem.put("text", "");
+        usageItem.put("reply", "");
+        usage.record(service.runtimeBundle(id), usageItem);
+        return new Result<Map<String, Object>>().ok(Map.of());
+    }
+
     @org.springframework.web.bind.annotation.PostMapping("/{id}/safety")
     public Result<Void> safetyEvent(@PathVariable String id, @RequestBody Map<String, Object> event) {
         if (safety != null) safety.record(service.runtimeBundle(id), event);
