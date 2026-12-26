@@ -17,7 +17,6 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 import cn.hutool.json.JSONObject;
-import lombok.RequiredArgsConstructor;
 import zixuan.modules.analytics.dao.AnalyticsDao;
 import zixuan.modules.analytics.dao.AnalyticsDao.ActivityRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.EventCountRow;
@@ -44,7 +43,6 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private final AnalyticsDao dao;
     private final RedisUtils redisUtils;
 
-    public AnalyticsServiceImpl(AnalyticsDao dao) { this(dao, null); }
     public AnalyticsServiceImpl(AnalyticsDao dao, RedisUtils redisUtils) { this.dao = dao; this.redisUtils = redisUtils; }
     private static final Set<String> ANONYMOUS_EVENTS = Set.of("login_page_viewed", "sms_requested", "captcha_failed", "sms_verified", "registration_failed", "registration_succeeded", "registration_started_from_sms");
 
@@ -70,13 +68,13 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public int recordAnonymousEvents(String sourceIp, ClientEventsDTO dto) {
-        if (dto == null || dto.getEvents() == null || redisUtils == null) return 0;
+        if (dto == null || dto.getEvents() == null) return 0;
         String ipKey = RedisKeys.getAnonymousClientEventIpKey(sourceIp == null ? "unknown" : sourceIp);
         Object ipCurrent = redisUtils.get(ipKey);
         if (ipCurrent != null && Long.parseLong(String.valueOf(ipCurrent)) >= ANONYMOUS_IP_HOURLY_MAX) return 0;
         String visitorId = dto.getEvents().stream().filter(item -> item != null && item.getProps() != null)
                 .map(item -> item.getProps().get("visitor_id"))
-                .filter(String.class::isInstance).map(String.class::cast).findFirst().orElse("unknown");
+                .filter(String.class::isInstance).map(String.class::cast).filter(this::validVisitorId).findFirst().orElse("unknown");
         String visitorKey = RedisKeys.getAnonymousClientEventVisitorKey(visitorId);
         Object visitorCurrent = redisUtils.get(visitorKey);
         if (visitorCurrent != null && Long.parseLong(String.valueOf(visitorCurrent)) >= ANONYMOUS_VISITOR_HOURLY_MAX) return 0;
@@ -88,10 +86,16 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             recorded++;
         }
         if (recorded > 0) {
-            redisUtils.increment(ipKey, 3600);
-            redisUtils.increment(visitorKey, 3600);
+            for (int i = 0; i < recorded; i++) {
+                redisUtils.increment(ipKey, 3600);
+                redisUtils.increment(visitorKey, 3600);
+            }
         }
         return recorded;
+    }
+
+    private boolean validVisitorId(String value) {
+        return value != null && value.length() <= 64 && value.matches("[A-Za-z0-9_-]{16,64}");
     }
 
     @Override

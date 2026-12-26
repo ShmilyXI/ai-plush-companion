@@ -237,7 +237,6 @@ export default function CompanionApp() {
   const [inviteCode, setInviteCode] = useState('')
   const visitStartedAtRef = useRef<number>(Date.now())
   const hiddenReportedRef = useRef(false)
-  const appOpenedSentRef = useRef(false)
   const lastConversationAtRef = useRef<number | null>(null)
   if (figureFollowsLive !== live) { setFigureFollowsLive(live); setFigureOpen(live) }
   // 顶栏的开关把角色整个藏起来：没有桌宠，通话时也不站出来，只剩底部的通话栏。放大缩小还是点角色自己。
@@ -356,7 +355,6 @@ export default function CompanionApp() {
     }
     const opened = () => {
       if (!agentsLoaded) return
-      appOpenedSentRef.current = true
       hiddenReportedRef.current = false
       visitStartedAtRef.current = Date.now()
       const hours = lastConversationAtRef.current == null ? undefined : Math.max(0, (Date.now() - lastConversationAtRef.current) / 3600000)

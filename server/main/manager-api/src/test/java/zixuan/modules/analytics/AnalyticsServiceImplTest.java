@@ -29,11 +29,30 @@ import zixuan.modules.analytics.dao.AnalyticsDao.LatencyRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.SignupRow;
 import zixuan.modules.analytics.dto.ClientEventsDTO;
 import zixuan.modules.analytics.service.impl.AnalyticsServiceImpl;
+import zixuan.common.redis.RedisUtils;
 
 class AnalyticsServiceImplTest {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private final AnalyticsDao dao = mock(AnalyticsDao.class);
-    private final AnalyticsServiceImpl service = new AnalyticsServiceImpl(dao);
+    private final RedisUtils redis = mock(RedisUtils.class);
+    private final AnalyticsServiceImpl service = new AnalyticsServiceImpl(dao, redis);
+
+    @Test
+    void anonymousEventsApplyWhitelistVisitorValidationAndPerEventLimit() {
+        when(redis.get(any())).thenReturn(null);
+        ClientEventsDTO dto = events(event("login_page_viewed", Map.of("visitor_id", "visitor_1234567890")),
+                event("page_view", Map.of("visitor_id", "visitor_1234567890")));
+        assertEquals(1, service.recordAnonymousEvents("127.0.0.1", dto));
+        verify(dao).insertEvent(any(LocalDate.class), eq(0L), eq("login_page_viewed"), any());
+        verify(dao, never()).insertEvent(any(), eq(0L), eq("page_view"), any());
+    }
+
+    @Test
+    void anonymousEventsStopAtVisitorLimitAndRejectBadVisitorKey() {
+        when(redis.get(any())).thenReturn(60L);
+        assertEquals(0, service.recordAnonymousEvents("127.0.0.1", events(event("login_page_viewed", Map.of("visitor_id", "bad")))));
+        verify(dao, never()).insertEvent(any(), eq(0L), any(), any());
+    }
 
     @Test
     void recordsWellFormedEventsAndKeepsOnlySimpleProperties() {

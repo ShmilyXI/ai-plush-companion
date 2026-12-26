@@ -1,5 +1,5 @@
 -- 七天试用指标 SQL。以下版本假定 PR 35 已增加 ai_conversation_usage.usage_type，主回复为 reply。
--- 旧库没有 usage_type 时，把每个 usage_type = 'reply' 条件替换为 input_mode <> 'memory'。
+-- 旧库没有 usage_type 时，把 usage_type = 'reply' 条件替换为 input_mode NOT IN ('opening', 'memory')。
 
 -- 首次对话完成率。分母是邀请码批次内注册用户，分子是完成至少一轮主回复的注册用户。
 WITH cohort_users AS (
