@@ -42,6 +42,7 @@ def test_http_router_registers_only_zixuan_product_routes():
     server.device_control_handler = type("Handler", (), {"handle_post": handler})()
     server.wake_word_assets_handler = type("Handler", (), {"handle_post": handler})()
     server.public_conversation_handler = type("Handler", (), {"handle_stream": handler})()
+    server.tts_preview_handler = type("Handler", (), {"handle_post": handler})()
     server.playground_service = type("Playground", (), {})()
 
     app = server.create_app(read_config_from_api=False)

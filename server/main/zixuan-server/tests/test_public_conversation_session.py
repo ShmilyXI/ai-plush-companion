@@ -616,6 +616,23 @@ async def test_no_new_turn_starts_once_todays_allowance_is_used_up():
 
 
 @pytest.mark.asyncio
+async def test_failed_turn_has_a_friendly_message_and_logs_no_provider_details_to_client():
+    class BrokenLlm:
+        def response(self, _session_id, _dialogue):
+            raise RuntimeError("provider secret detail")
+
+    session = make_session()
+    session._llm_factory = lambda _model: BrokenLlm()
+    events = await session.handle_text(TextTurnInput("request-failure", "请回答这句话"))
+
+    failure = events[-1]
+    assert failure.details["code"] == "turn_failed"
+    assert failure.details["message"] == "这次没接上，请稍后再试一次。"
+    assert failure.details["retryable"] is True
+    assert "provider secret detail" not in str(failure.details)
+
+
+@pytest.mark.asyncio
 async def test_a_session_only_gets_as_many_turns_as_the_user_has_left_today():
     async def writer(_item):
         return None

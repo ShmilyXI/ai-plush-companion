@@ -70,7 +70,7 @@ class PublicConversationRuntimeClient:
             data = response.json().get("data")
             return [item for item in data if isinstance(item, str)] if isinstance(data, list) else []
 
-    async def remember(self, conversation_id: str, items: list[str]) -> None:
+    async def remember(self, conversation_id: str, items: list[str]) -> int:
         """把这一轮里值得记住的事交给 manager-api 保存。"""
         if not self.base_url or not self.secret:
             raise RuntimeError("manager-api runtime configuration is missing")
@@ -79,6 +79,19 @@ class PublicConversationRuntimeClient:
                                      timeout=5, trust_env=False) as client:
             response = await client.post(f"/internal/public-conversations/{conversation_id}/memories",
                                          json={"items": items})
+            response.raise_for_status()
+            data = response.json().get("data")
+            return int(data.get("added", 0)) if isinstance(data, dict) else 0
+
+    async def record_usage(self, conversation_id: str, item: dict[str, Any]) -> None:
+        """单独上报提炼记忆的模型用量，不写入对话历史，也不占每日对话额度。"""
+        if not self.base_url or not self.secret:
+            raise RuntimeError("manager-api runtime configuration is missing")
+        async with httpx.AsyncClient(base_url=self.base_url,
+                                     headers={"Authorization": f"Bearer {self.secret}"},
+                                     timeout=10, trust_env=False) as client:
+            response = await client.post(f"/internal/public-conversations/{conversation_id}/usage",
+                                         json=item)
             response.raise_for_status()
 
     async def report_safety(self, conversation_id: str, event: dict[str, Any]) -> None:
@@ -144,8 +157,16 @@ class PublicConversationService:
         writer = getattr(self.runtime_client, "append_history", None)
         reporter = getattr(self.runtime_client, "report_safety", None)
         rememberer = getattr(self.runtime_client, "remember", None)
-        # 只有第一方登录用户的对话才有“用户 + 角色”的记忆，和对话记录是同一个开关。
-        remembers = bool((normalized_bundle.get("config") or {}).get("historyThread")) and callable(rememberer)
+        usage_writer = getattr(self.runtime_client, "record_usage", None)
+        # 只有第一方登录用户的对话才有“用户 + 角色”的记忆，和对话记录是同一个开关（historyThread）。
+        # 角色级的 memoryEnabled 只有明确为 False 时才关掉提炼，缺省是开的；
+        # 设备那套 Memory 模型（例如 Memory_nomem）和 chat_history_conf 不影响这里。
+        config = normalized_bundle.get("config") or {}
+        remembers = (
+            bool(config.get("historyThread"))
+            and config.get("memoryEnabled") is not False
+            and callable(rememberer)
+        )
         session = PublicConversationSession(
             claims,
             normalized_bundle,
@@ -153,9 +174,12 @@ class PublicConversationService:
             history_writer=(lambda item: writer(conversation_id, item)) if callable(writer) else None,
             safety_reporter=(lambda event: reporter(conversation_id, event)) if callable(reporter) else None,
             memory_writer=(lambda items: rememberer(conversation_id, items)) if remembers else None,
+            memory_usage_writer=(lambda item: usage_writer(conversation_id, item))
+            if remembers and callable(usage_writer) else None,
             speech_check=has_speech,
         )
         await self._restore_thread(conversation_id, normalized_bundle, session)
+        session.log_restored(remembers)
         self.sessions[conversation_id] = session
         return session
 
@@ -172,15 +196,15 @@ class PublicConversationService:
             return
         try:
             session.seed_history(await loader(conversation_id, MAX_CONTEXT_TURNS))
-        except Exception:
-            return
+        except Exception as error:
+            session.log_history_restore_failure("history", error)
         recall = getattr(self.runtime_client, "memories", None)
         if callable(recall):
             try:
                 session.seed_memories(await recall(conversation_id))
-            except Exception:
+            except Exception as error:
                 # 记忆取不回来时照常对话，只是这次想不起来。
-                return
+                session.log_history_restore_failure("memory", error)
 
     def close(self, conversation_id: str) -> None:
         self.sessions.pop(conversation_id, None)

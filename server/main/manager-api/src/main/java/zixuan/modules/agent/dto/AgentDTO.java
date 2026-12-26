@@ -54,6 +54,9 @@ public class AgentDTO {
     @Schema(description = "最后连接时间", example = "2024-03-20 10:00:00")
     private Date lastConnectedAt;
 
+    @Schema(description = "最近一轮对话时间")
+    private Date lastConversationAt;
+
     @Schema(description = "设备数量", example = "10")
     private Integer deviceCount;
 

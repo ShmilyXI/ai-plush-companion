@@ -113,6 +113,7 @@ public class ShiroConfig {
         filterMap.put("/app/v1/auth/login-password", "anon");
         filterMap.put("/app/v1/auth/login-code", "anon");
         filterMap.put("/app/v1/auth/refresh", "anon");
+        filterMap.put("/app/v1/events/anonymous", "anon");
         filterMap.put("/**", "oauth2");
         shiroFilter.setFilterChainDefinitionMap(filterMap);
 

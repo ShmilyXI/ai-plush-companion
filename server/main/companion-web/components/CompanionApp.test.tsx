@@ -3,6 +3,11 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CompanionApp from './CompanionApp'
 
+// 记下上报了哪些事件，不真的发出去。
+const tracked = vi.hoisted(() => [] as Array<{ name: string; props?: Record<string, unknown> }>)
+vi.mock('../lib/track', () => ({ track: (name: string, props?: Record<string, unknown>) => { tracked.push(props ? { name, props } : { name }) } }))
+const events = (name: string) => tracked.filter((item) => item.name === name)
+
 // 测试环境里没有声卡。这里只记下页面要求播放了什么、按什么顺序。
 const audio = vi.hoisted(() => ({ played: [] as string[], texts: [] as string[], stops: 0, playing: false, current: '' }))
 vi.mock('../lib/playback', () => ({
@@ -58,6 +63,8 @@ class FakeWebSocket {
   binaryType = ''
   listeners = new Map<string, Array<(event: MessageEvent | Event) => void>>()
   static instances: FakeWebSocket[] = []
+  /** 测试可以接管打字发来的一句话怎么回答；返回 true 表示已经回答过了，不再用默认的回复。 */
+  static textReply: ((socket: FakeWebSocket, payload: Record<string, unknown>) => boolean) | null = null
   sent: Array<Record<string, unknown>> = []
   constructor(readonly url: string, readonly protocols: string[]) { FakeWebSocket.instances.push(this) }
   addEventListener(type: string, listener: (event: MessageEvent | Event) => void) {
@@ -70,6 +77,7 @@ class FakeWebSocket {
     const payload = JSON.parse(value) as { type?: string; request_id?: string }
     this.sent.push(payload)
     if (payload.type === 'web.session.start') this.emit({ type: 'stream.ready', details: { format: 'pcm_s16le' } })
+    if (payload.type === 'turn.text' && FakeWebSocket.textReply?.(this, payload)) return
     if (payload.type === 'turn.text') {
       this.emit({ type: 'turn.started', turn_id: 'turn-1', details: { request_id: payload.request_id, input_mode: 'text' } })
       this.emit({ type: 'llm.delta', turn_id: 'turn-1', details: { text: '你好，' } })
@@ -92,10 +100,12 @@ class FakeWebSocket {
 const SIMULATED_TIME_TIMEOUT_MS = 30_000
 
 describe('CompanionApp', () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); window.history.replaceState(null, '', '/') })
 
   beforeEach(() => {
     FakeWebSocket.instances = []
+    FakeWebSocket.textReply = null
+    tracked.length = 0
     audio.played = []; audio.texts = []; audio.stops = 0; audio.playing = false; audio.current = ''
     // 测试环境没有本地存储，用一个只在内存里的代替。每个测试从空的开始。
     const stored = new Map<string, string>()
@@ -1179,5 +1189,237 @@ describe('CompanionApp', () => {
     expect(await screen.findByRole('heading', { name: '个人中心' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /注销账号/ })).not.toBeInTheDocument()
+  })
+  /** manager-api 写时间的格式：上海时间 "yyyy-MM-dd HH:mm:ss"。 */
+  const shanghai = (at: number) => new Date(at + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ')
+
+  /** 两个角色：小夏排在前面（后建的），阿澈是最近聊过的。 */
+  function twoRoles(lastTalk: { a?: string; b?: string } = {}) {
+    const defaultFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/agents') return new Response(JSON.stringify({ data: [
+        { id: 'agent-a', agentName: '小夏', activeVersionNo: 4, lastConversationAt: lastTalk.a ?? null },
+        { id: 'agent-b', agentName: '阿澈', activeVersionNo: 2, lastConversationAt: lastTalk.b ?? null },
+      ] }), { status: 200 })
+      return defaultFetch(input, init)
+    }))
+  }
+
+  /** 假装切到后台、关页面或回到前台。 */
+  function setVisibility(state: 'visible' | 'hidden') {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('reports opening the app once after the roles load, not on a role switch, and again on coming back', async () => {
+    window.history.replaceState(null, '', '/?from=reminder')
+    twoRoles({ b: shanghai(Date.now() - 3 * 3600_000) })
+    render(<CompanionApp />)
+
+    expect(await screen.findByRole('heading', { name: '阿澈' })).toBeVisible()
+    await waitFor(() => expect(events('app_opened')).toHaveLength(1))
+    const [opened] = events('app_opened')
+    expect(opened.props).toMatchObject({ role_id: 'agent-b', from: 'reminder' })
+    expect(opened.props?.hours_since_last_conversation).toBeCloseTo(3, 1)
+
+    // 切角色不是重新打开。
+    fireEvent.click(screen.getByRole('button', { name: '小夏' }))
+    expect(await screen.findByRole('heading', { name: '小夏' })).toBeVisible()
+    await waitFor(() => expect(screen.getByText('在线')).toBeVisible())
+    expect(events('app_opened')).toHaveLength(1)
+
+    // 切到后台：关页面时 visibilitychange 和 pagehide 常常一起来，只记一次离开。
+    setVisibility('hidden')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(events('page_hidden')).toHaveLength(1)
+
+    // 回到前台再报一次打开，带上现在的角色。
+    setVisibility('visible')
+    expect(events('app_opened')).toHaveLength(2)
+    expect(events('app_opened')[1].props).toMatchObject({ role_id: 'agent-a', from: 'reminder' })
+  })
+
+  it('measures each stay from the latest return to the page', async () => {
+    const realNow = Date.now.bind(Date)
+    let offset = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    try {
+      render(<CompanionApp />)
+      await waitFor(() => expect(events('app_opened')).toHaveLength(1))
+      // 没聊过时不带“距上次对话”。
+      expect(events('app_opened')[0].props).not.toHaveProperty('hours_since_last_conversation')
+
+      offset += 60_000
+      setVisibility('hidden')
+      offset += 3_600_000
+      setVisibility('visible')
+      offset += 30_000
+      window.dispatchEvent(new Event('pagehide'))
+      setVisibility('hidden')
+
+      const stays = events('page_hidden').map((item) => Number(item.props?.duration_seconds))
+      expect(stays).toHaveLength(2)
+      expect(stays[0]).toBeGreaterThanOrEqual(60); expect(stays[0]).toBeLessThan(65)
+      // 第二次从回来那一刻算起，不包括在后台的一个小时。
+      expect(stays[1]).toBeGreaterThanOrEqual(30); expect(stays[1]).toBeLessThan(35)
+      expect(events('app_opened')).toHaveLength(2)
+    } finally {
+      clock.mockRestore()
+      setVisibility('visible')
+    }
+  })
+
+  it('reopens on the role talked to most recently, then this browser\'s last role, then the first one', async () => {
+    // 服务端记的最近对话优先，本地记的是另一个也不管。
+    window.localStorage.setItem('companion:last-agent', 'agent-a')
+    twoRoles({ a: shanghai(Date.now() - 48 * 3600_000), b: shanghai(Date.now() - 3600_000) })
+    const first = render(<CompanionApp />)
+    expect(await screen.findByRole('heading', { name: '阿澈' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '阿澈' })).toHaveAttribute('aria-current', 'true')
+    first.unmount()
+
+    // 都没聊过：用这个浏览器记住的。
+    window.localStorage.setItem('companion:last-agent', 'agent-b')
+    twoRoles()
+    const second = render(<CompanionApp />)
+    expect(await screen.findByRole('heading', { name: '阿澈' })).toBeVisible()
+    second.unmount()
+
+    // 什么都没有：列表第一个。
+    window.localStorage.removeItem('companion:last-agent')
+    twoRoles()
+    render(<CompanionApp />)
+    expect(await screen.findByRole('heading', { name: '小夏' })).toBeVisible()
+  })
+
+  it('stays on a newly added role even when another role was talked to more recently', async () => {
+    const defaultFetch = globalThis.fetch
+    let created = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/agents') return new Response(JSON.stringify({ data: [
+        ...(created ? [{ id: 'agent-b', agentName: '阿澈', activeVersionNo: 1, lastConversationAt: null }] : []),
+        { id: 'agent-a', agentName: '紫萱', activeVersionNo: 1, lastConversationAt: shanghai(Date.now() - 600_000) },
+      ] }), { status: 200 })
+      if (url === '/api/role-templates') return new Response(JSON.stringify({ data: [
+        { id: 'tpl-1', name: '紫萱', description: '温柔的倾听者' },
+        { id: 'tpl-2', name: '阿澈', description: '冷静直接的朋友' },
+      ] }), { status: 200 })
+      if (url === '/api/roles' && init?.method === 'POST') { created = true; return new Response(JSON.stringify({ data: { id: 'agent-b' } }), { status: 200 }) }
+      return defaultFetch(input, init)
+    }))
+
+    render(<CompanionApp />)
+    expect(await screen.findByRole('heading', { name: '紫萱' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '添加角色' }))
+    fireEvent.click(await screen.findByRole('button', { name: /阿澈/ }))
+
+    expect(await screen.findByRole('heading', { name: '阿澈' })).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: '阿澈' })).toHaveAttribute('aria-current', 'true'))
+    // 列表重新读过之后也没有被拉回最近聊过的紫萱。
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.getByRole('heading', { name: '阿澈' })).toBeVisible()
+  })
+
+  /** 第一次打字发来的话：开始一轮、出半截回复、然后失败。之后的照常回答。 */
+  function failFirstText(details: Record<string, unknown>) {
+    let failed = false
+    FakeWebSocket.textReply = (socket, payload) => {
+      if (failed) return false
+      failed = true
+      socket.emit({ type: 'turn.started', turn_id: 'turn-f', details: { request_id: payload.request_id, input_mode: 'text' } })
+      socket.emit({ type: 'llm.delta', turn_id: 'turn-f', details: { text: '半截回复' } })
+      socket.emit({ type: 'error', turn_id: 'turn-f', details })
+      return true
+    }
+  }
+  const userLines = () => Array.from(document.querySelectorAll('article.message.user')).map((item) => item.textContent)
+  const typedTurns = () => FakeWebSocket.instances.flatMap((socket) => socket.sent.filter((payload) => payload.type === 'turn.text'))
+
+  it('offers to resend a sentence that failed, keeps one copy of it and drops the partial reply', async () => {
+    failFirstText({ code: 'turn_failed', message: '这句话没发出去，请重试', retryable: true })
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByText('在线')).toBeVisible())
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), { target: { value: '今天好累' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('这句话没发出去，请重试')
+    expect(chat().getByText('半截回复')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '重发' }))
+
+    expect(await said('你好，我在线。')).toBeVisible()
+    expect(chat().queryByText('半截回复')).not.toBeInTheDocument()
+    expect(userLines().filter((line) => line?.includes('今天好累'))).toHaveLength(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    const [original, again] = typedTurns()
+    expect(again).toMatchObject({ text: '今天好累' })
+    // 新的一次请求，不会被服务端当成重复请求丢掉。
+    expect(again.request_id).not.toBe(original.request_id)
+    expect(events('turn_retried')).toEqual([{ name: 'turn_retried', props: { with_image: false } }])
+    expect(events('starter_used')).toHaveLength(0)
+  })
+
+  it('does not offer to resend when the server says trying again will not help', async () => {
+    failFirstText({ code: 'input_mode_not_allowed', message: '文本输入未授权', retryable: false })
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByText('在线')).toBeVisible())
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), { target: { value: '今天好累' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('这句话没发出去')
+    expect(screen.queryByRole('button', { name: '重发' })).not.toBeInTheDocument()
+  })
+
+  it('resends a picture sent on its own together with the picture, not the placeholder word', async () => {
+    failFirstText({ code: 'turn_failed', message: '这句话没发出去，请重试', retryable: true })
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByText('在线')).toBeVisible())
+    const picker = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(picker, { target: { files: [new File(['png'], 'cat.png', { type: 'image/png' })] } })
+    expect(await screen.findByAltText('准备发送的图片')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('这句话没发出去')
+    fireEvent.click(screen.getByRole('button', { name: '重发' }))
+
+    expect(await said('你好，我在线。')).toBeVisible()
+    const [original, again] = typedTurns()
+    expect(original.images).toEqual([expect.stringMatching(/^data:image\/png/)])
+    expect(again).toMatchObject({ text: '', images: original.images })
+    expect(document.querySelectorAll('article.message.user')).toHaveLength(1)
+  })
+
+  it('keeps a tool failure inside the turn, and offers no resend for a failure that is not the typed sentence', async () => {
+    FakeWebSocket.textReply = (socket, payload) => {
+      socket.emit({ type: 'turn.started', turn_id: 'turn-w', details: { request_id: payload.request_id, input_mode: 'text' } })
+      socket.emit({ type: 'tool.failed', turn_id: 'turn-w', details: { name: 'weather', code: 'timeout', message: '天气服务暂时不可用' } })
+      socket.emit({ type: 'llm.delta', turn_id: 'turn-w', details: { text: '天气暂时查不到。' } })
+      socket.emit({ type: 'turn.completed', turn_id: 'turn-w', details: { text: '天气暂时查不到。' } })
+      return true
+    }
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByText('在线')).toBeVisible())
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), { target: { value: '明天天气' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(await said('天气暂时查不到。')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // 之后语音那一轮失败了：提示，但不能把上面已经回答过的“明天天气”再发一遍。
+    FakeWebSocket.instances[0].emit({ type: 'turn.started', turn_id: 'turn-v', details: { input_mode: 'audio' } })
+    FakeWebSocket.instances[0].emit({ type: 'error', turn_id: 'turn-v', details: { code: 'turn_failed', retryable: true } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('这句话没发出去')
+    expect(screen.queryByRole('button', { name: '重发' })).not.toBeInTheDocument()
+    expect(chat().getByText('天气暂时查不到。')).toBeVisible()
+  })
+
+  it('opens on sign-up with the invite code filled in when the link carries one', async () => {
+    window.history.replaceState(null, '', '/?invite=INVITE88')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: '未登录' }), { status: 401 })))
+
+    render(<CompanionApp />)
+
+    expect(await screen.findByRole('tab', { name: '注册' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('textbox', { name: '邀请码' })).toHaveValue('INVITE88')
+    expect(events('login_page_viewed')).toEqual([{ name: 'login_page_viewed', props: { invite: true } }])
   })
 })

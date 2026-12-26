@@ -12,12 +12,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
 import cn.hutool.json.JSONObject;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import zixuan.modules.analytics.dao.AnalyticsDao;
 import zixuan.modules.analytics.dao.AnalyticsDao.ActivityRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.EventCountRow;
@@ -25,9 +26,11 @@ import zixuan.modules.analytics.dao.AnalyticsDao.LatencyRow;
 import zixuan.modules.analytics.dao.AnalyticsDao.SignupRow;
 import zixuan.modules.analytics.dto.ClientEventsDTO;
 import zixuan.modules.analytics.service.AnalyticsService;
+import zixuan.common.redis.RedisKeys;
+import zixuan.common.redis.RedisUtils;
 
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class AnalyticsServiceImpl implements AnalyticsService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Pattern EVENT_NAME = Pattern.compile("^[a-z][a-z0-9_]{1,39}$");
@@ -36,9 +39,32 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private static final int MAX_PROPS = 8;
     private static final int MAX_PROP_TEXT = 80;
     private static final int MAX_PROPS_LENGTH = 500;
+    /**
+     * 登录前的事件每小时最多记多少条：每个访客标识、每个来源地址、全站合计。
+     * 全站合计不依赖浏览器能写的任何东西，即使来源地址被伪造、访客标识随便换，一小时最多也只写这么多行。
+     */
+    static final int ANONYMOUS_VISITOR_HOURLY_MAX = 60;
+    static final int ANONYMOUS_IP_HOURLY_MAX = 600;
+    static final int ANONYMOUS_GLOBAL_HOURLY_MAX = 2000;
+    private static final long ANONYMOUS_WINDOW_SECONDS = 3600;
+    private static final long LIMIT_WARNING_INTERVAL_MS = 60_000;
+    private static final Pattern VISITOR_ID = Pattern.compile("^[A-Za-z0-9_-]{16,64}$");
     private static final int[] RETENTION_DAYS = { 1, 7, 30 };
 
     private final AnalyticsDao dao;
+    private final RedisUtils redisUtils;
+
+    /** 上次因为达到限额打警告日志的时间。被刷时每分钟最多一条，不让日志也被刷满。 */
+    private final AtomicLong lastLimitWarningAt = new AtomicLong();
+
+    public AnalyticsServiceImpl(AnalyticsDao dao, RedisUtils redisUtils) {
+        this.dao = dao;
+        this.redisUtils = redisUtils;
+    }
+
+    /** 登录前能上报的事件。登录后才有的（app_opened、page_hidden 等）不在这里。 */
+    static final Set<String> ANONYMOUS_EVENTS = Set.of("login_page_viewed", "sms_requested", "captcha_failed",
+            "sms_verified", "registration_failed", "registration_succeeded", "registration_started_from_sms");
 
     @Override
     public int recordEvents(Long userId, ClientEventsDTO dto) {
@@ -58,6 +84,72 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             recorded++;
         }
         return recorded;
+    }
+
+    /**
+     * 登录前的事件记在用户 0 上，属性里带浏览器生成的访客标识。只收白名单里的事件名，
+     * 按访客标识、来源地址和全站合计三层限额，超出的直接丢弃并打一条警告日志（不含地址和标识）。
+     */
+    @Override
+    public int recordAnonymousEvents(String sourceIp, ClientEventsDTO dto) {
+        if (dto == null || dto.getEvents() == null) {
+            return 0;
+        }
+        List<ClientEventsDTO.Item> accepted = dto.getEvents().stream().limit(MAX_EVENTS_PER_REQUEST)
+                .filter(item -> item != null && ANONYMOUS_EVENTS.contains(item.getName())).toList();
+        if (accepted.isEmpty()) {
+            return 0;
+        }
+        // 没有合格访客标识的请求共用一个桶，不把浏览器传来的任意字符串拼进 Redis 的键。
+        String visitorId = accepted.stream().filter(item -> item.getProps() != null)
+                .map(item -> item.getProps().get("visitor_id"))
+                .filter(String.class::isInstance).map(String.class::cast)
+                .filter(value -> VISITOR_ID.matcher(value).matches()).findFirst().orElse("unknown");
+        String ip = sourceIp == null || sourceIp.isBlank() ? "unknown" : sourceIp;
+        List<String> keys = List.of(RedisKeys.getAnonymousClientEventGlobalKey(),
+                RedisKeys.getAnonymousClientEventIpKey(ip), RedisKeys.getAnonymousClientEventVisitorKey(visitorId));
+        int[] limits = { ANONYMOUS_GLOBAL_HOURLY_MAX, ANONYMOUS_IP_HOURLY_MAX, ANONYMOUS_VISITOR_HOURLY_MAX };
+        String[] buckets = { "全站", "来源地址", "访客" };
+        int allowed = accepted.size();
+        String limitedBy = null;
+        for (int index = 0; index < keys.size(); index++) {
+            long remaining = limits[index] - used(keys.get(index));
+            if (remaining < allowed) {
+                allowed = (int) Math.max(remaining, 0);
+                limitedBy = buckets[index];
+            }
+        }
+        if (limitedBy != null) {
+            warnLimited(limitedBy, accepted.size() - allowed);
+        }
+        LocalDate today = LocalDate.now(ZONE);
+        for (ClientEventsDTO.Item item : accepted.subList(0, allowed)) {
+            dao.insertEvent(today, 0L, item.getName(), props(item.getProps()));
+            for (String key : keys) {
+                redisUtils.increment(key, ANONYMOUS_WINDOW_SECONDS);
+            }
+        }
+        return allowed;
+    }
+
+    private long used(String key) {
+        Object value = redisUtils.get(key);
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private void warnLimited(String bucket, int dropped) {
+        long now = System.currentTimeMillis();
+        long last = lastLimitWarningAt.get();
+        if (now - last >= LIMIT_WARNING_INTERVAL_MS && lastLimitWarningAt.compareAndSet(last, now)) {
+            log.warn("登录前事件达到{}每小时限额，丢弃 {} 条；这一小时内的登录漏斗数据可能不全", bucket, dropped);
+        }
     }
 
     @Override

@@ -16,11 +16,14 @@
 - 用户这句话太短（不到 6 个字）或者只有标点时不提炼，省一次模型调用。
 - 提示词要求不记寒暄和一时的情绪、不记猜测、不记证件号和密码这类信息。这只是对模型的要求，不是保证。
 - 已经记得的事不重复记：对话服务先比对一遍，manager-api 保存时再比对一遍，比对时不看空白和标点。
-- 模型的输出格式不对、保存失败时什么都不记，对话照常进行。
+- 模型的输出格式不对、保存失败时什么都不记，对话照常进行，但会留一行日志（见下文）。
+- 提炼用单独的模型实例，不会把主回复记下的 token 用量覆盖掉。
 
 记下的事存在 manager-api 的 `ai_conversation_memory` 表里，按“用户 + 角色”保存。每条最长 200 个字，每个角色最多 60 条，记满后丢掉最早的。
 
-只有登录用户的对话有记忆，和对话记录是同一个开关。用 API Key 接入的第三方背后是很多不同的终端用户，他们的事不能记在一起，所以不记。
+只有登录用户的对话有记忆，和对话记录是同一个开关（运行时配置里的 `historyThread`）。用 API Key 接入的第三方背后是很多不同的终端用户，他们的事不能记在一起，所以不记。角色的设备记忆配置（例如 `Memory_nomem`）和 `chat_history_conf` 不影响这套记忆。运行时配置里的 `memoryEnabled` 只有明确为 `false` 时才停止提炼，缺省是开的，留给以后的“关闭记忆”开关用。
+
+提炼调用的模型用量单独记一行：`ai_conversation_usage.usage_type = 'memory'`（主回复是 `'reply'`）。它计入 token 总量，不算对话轮数、不占每日次数、不算活跃用户，也不参与首字耗时统计。
 
 ## 怎么用
 
@@ -37,6 +40,22 @@
 - 这里的改动立刻保存。正在进行的对话不会马上知道，下一次开始对话时生效。
 
 另外两个入口也会清掉记忆：清空和某个角色的对话记录时，这个角色记得的事一起清掉；注销账号时全部删除。
+
+## 怎么确认它在工作
+
+对话服务的日志里每一步都有一行，只有会话编号和数量，不含用户的话和记下的内容：
+
+| 日志 | 含义 |
+|---|---|
+| `conversation_restored ... history_turns=N memories=M remembers=True` | 新会话接上了几轮历史、几条记忆，这次会不会提炼 |
+| `conversation_restore_failed ... kind=history\|memory error_type=...` | 取历史或取记忆失败，两者互不影响 |
+| `memory_write_succeeded ... extracted=N added=M` | 提炼出 N 条，manager-api 实际新增 M 条（重复的不算） |
+| `memory_extraction_completed ... extracted=0 output=empty` | 模型认为这一轮没什么可记 |
+| `memory_extraction_completed ... extracted=0 output=known` | 提出来的都已经记得 |
+| `memory_extraction_completed ... extracted=0 output=invalid` | 模型输出不是 JSON 数组 |
+| `memory_extraction_failed ... stage=llm error_type=...` | 提炼的模型调用失败 |
+| `memory_write_failed ... error_type=...` | 写入 manager-api 失败 |
+| `memory_extraction_drain_timeout ... pending=N` | 连接关闭时等了 10 秒还没做完，任务留在后台继续 |
 
 ## 接口
 
@@ -55,7 +74,7 @@
 ## 局限
 
 - **会记错。** 事实是模型提炼的，可能理解错、记下不重要的事，或者漏掉重要的事。没有评估过提炼的质量。
-- **每轮多一次模型调用**，成本会增加，具体增加多少没有测过。没有做成“攒几轮再提炼”。
+- **每轮多一次模型调用**，成本会增加，可以按 `usage_type = 'memory'` 的用量行统计。没有做成“攒几轮再提炼”。
 - **不会更新旧的事实。** 用户说“我的猫去年走了”，它会新记一条，但不会删掉“用户养了一只猫”。两条都在，由用户自己删。
 - **全部带进对话。** 最多 60 条一起放进提示词，没有按话题挑选相关的。
 - **明文保存**，和对话记录一样。

@@ -5,12 +5,16 @@ import org.apache.ibatis.annotations.Param;
 
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import java.util.Date;
 import zixuan.common.dao.BaseDao;
 import zixuan.modules.agent.entity.AgentEntity;
 import zixuan.modules.agent.vo.AgentInfoVO;
 
 @Mapper
 public interface AgentDao extends BaseDao<AgentEntity> {
+
+    @Select("SELECT MAX(created_at) FROM ai_conversation_turn WHERE user_id = #{userId} AND agent_id = #{agentId}")
+    Date getLastConversationAt(@Param("userId") Long userId, @Param("agentId") String agentId);
 
     @Update("UPDATE ai_agent SET active_version_no=#{versionNo}, updater=#{userId}, updated_at=NOW() WHERE id=#{agentId}")
     int updateActiveVersion(@Param("agentId") String agentId, @Param("versionNo") Integer versionNo,

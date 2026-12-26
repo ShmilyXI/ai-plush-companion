@@ -162,6 +162,19 @@ public class RedisKeys {
         return PREFIX + "appauth:sms-code-failure:" + phone;
     }
 
+    public static String getAnonymousClientEventIpKey(String ip) {
+        return PREFIX + "analytics:anonymous-event-ip:" + ip;
+    }
+
+    /** 登录前事件全站每小时的条数。 */
+    public static String getAnonymousClientEventGlobalKey() {
+        return PREFIX + "analytics:anonymous-event-global";
+    }
+
+    public static String getAnonymousClientEventVisitorKey(String visitorId) {
+        return PREFIX + "analytics:anonymous-event-visitor:" + visitorId;
+    }
+
     /**
      * 聊天记录UUID映射的Key
      */
