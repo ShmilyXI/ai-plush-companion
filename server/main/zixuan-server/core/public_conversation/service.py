@@ -158,10 +158,13 @@ class PublicConversationService:
         reporter = getattr(self.runtime_client, "report_safety", None)
         rememberer = getattr(self.runtime_client, "remember", None)
         usage_writer = getattr(self.runtime_client, "record_usage", None)
-        # 只有第一方登录用户的对话才有“用户 + 角色”的记忆，和对话记录是同一个开关。
+        # 只有第一方登录用户的对话才有“用户 + 角色”的记忆，和对话记录是同一个开关（historyThread）。
+        # 角色级的 memoryEnabled 只有明确为 False 时才关掉提炼，缺省是开的；
+        # 设备那套 Memory 模型（例如 Memory_nomem）和 chat_history_conf 不影响这里。
+        config = normalized_bundle.get("config") or {}
         remembers = (
-            bool((normalized_bundle.get("config") or {}).get("historyThread"))
-            and (normalized_bundle.get("config") or {}).get("memoryEnabled") is not False
+            bool(config.get("historyThread"))
+            and config.get("memoryEnabled") is not False
             and callable(rememberer)
         )
         session = PublicConversationSession(
@@ -176,6 +179,7 @@ class PublicConversationService:
             speech_check=has_speech,
         )
         await self._restore_thread(conversation_id, normalized_bundle, session)
+        session.log_restored(remembers)
         self.sessions[conversation_id] = session
         return session
 

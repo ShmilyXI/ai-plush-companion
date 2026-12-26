@@ -145,6 +145,27 @@ def parse_memory_items(raw: str, known: list[str]) -> list[str]:
     return items
 
 
+def memory_output_kind(raw: str) -> str:
+    """提炼没有得到新内容时，模型输出属于哪一类。只给日志用，不含任何内容。
+
+    empty：模型认为没什么可记（[] 或空输出）；known：提出来的都已经记得或不是有效的句子；
+    invalid：输出不是 JSON 数组，说明提示词或模型返回格式有问题。
+    """
+    stripped = raw.strip()
+    if not stripped:
+        return "empty"
+    start, end = stripped.find("["), stripped.rfind("]")
+    if start < 0 or end <= start:
+        return "invalid"
+    try:
+        values = json.loads(stripped[start:end + 1])
+    except (TypeError, ValueError):
+        return "invalid"
+    if not isinstance(values, list):
+        return "invalid"
+    return "empty" if not values else "known"
+
+
 _logger = setup_logging()
 
 # 主动找话题：用户连着几次没接话就不再找；两次之间至少隔多久；一句最多多少字。
@@ -227,7 +248,6 @@ class PublicConversationSession:
         self._turn_modes: dict[str, str] = {}
         self._turn_started_at: dict[str, float] = {}
         self._turn_first_text_at: dict[str, float] = {}
-        self._llm_usages: dict[str, dict[str, Any] | None] = {}
         self._memory_llm = None
         # 这个会话最多还能进行多少轮。manager-api 按用户今天剩余的次数给出，不超过单个会话的上限。
         self._turn_budget = self._configured_turn_budget()
@@ -424,6 +444,14 @@ class PublicConversationSession:
         task.add_done_callback(self._memory_tasks.discard)
 
     async def _remember(self, text: str, reply: str) -> None:
+        """提炼这一轮值得记住的事并交给 manager-api 保存。
+
+        每一步都留一条不含内容的日志：提炼失败、模型说没有可记的、输出格式不对、写入失败，
+        部署后可以据此分清“没什么可记”和“记不下来”。
+        """
+        if self._llm is None:
+            return
+        conversation_id = self.claims.conversation_id
         started_at = time.monotonic()
         usage: dict[str, Any] = {
             "usage_type": "memory", "input_mode": "memory",
@@ -431,52 +459,58 @@ class PublicConversationSession:
             "input_chars": len(text), "reply_chars": 0, "tts_chars": 0,
             "first_text_ms": None, "total_ms": None,
         }
+        known = "\n".join(f"- {item}" for item in self._remembered) or "（还没有）"
+        dialogue = [
+            {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
+            {"role": "user", "content": f"已经记得的：\n{known}\n\n用户刚说的话：{text[:1000]}\n角色的回复：{reply[:600]}"},
+        ]
         try:
-            if self._llm is None:
-                return
-            known = "\n".join(f"- {item}" for item in self._remembered) or "（还没有）"
-            dialogue = [
-                {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
-                {"role": "user", "content": f"已经记得的：\n{known}\n\n用户刚说的话：{text[:1000]}\n角色的回复：{reply[:600]}"},
-            ]
-            # 提炼单独使用 provider，避免覆盖主回复 provider 的 last_usage。
+            # 提炼单独使用一个 provider 实例，不覆盖主回复 provider 的 last_usage。
             if self._memory_llm is None:
                 self._memory_llm = self._llm_factory(self.runtime_models.get("LLM") or {})
             llm = self._memory_llm
-            conversation_id = self.claims.conversation_id
 
             def produce() -> str:
                 return "".join(chunk for chunk in llm.response(conversation_id, dialogue) if isinstance(chunk, str))
 
             raw = await asyncio.to_thread(produce)
-            reported = getattr(llm, "last_usage", None)
-            if isinstance(reported, Mapping):
-                for key in ("prompt_tokens", "completion_tokens"):
-                    value = reported.get(key)
-                    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                        usage[key] = value
-            usage["total_ms"] = int((time.monotonic() - started_at) * 1000)
-            items = parse_memory_items(raw, self._remembered)
-            if not items:
-                await self._write_memory_usage(usage)
-                _logger.info("memory_extraction_completed conversation={} extracted=0", self.claims.conversation_id)
-                return
+        except asyncio.CancelledError:
+            _logger.warning("memory_extraction_cancelled conversation={}", conversation_id)
+            raise
+        except Exception as error:
+            _logger.warning("memory_extraction_failed conversation={} stage=llm error_type={}",
+                            conversation_id, type(error).__name__)
+            return
+        reported = getattr(llm, "last_usage", None)
+        if isinstance(reported, Mapping):
+            for key in ("prompt_tokens", "completion_tokens"):
+                value = reported.get(key)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    usage[key] = value
+        usage["total_ms"] = int((time.monotonic() - started_at) * 1000)
+        items = parse_memory_items(raw, self._remembered)
+        usage["reply_chars"] = sum(len(item) for item in items)
+        # 模型已经调用过了，不管后面写入成功与否，用量都要记。
+        await self._write_memory_usage(usage)
+        if not items:
+            _logger.info("memory_extraction_completed conversation={} extracted=0 output={}",
+                         conversation_id, memory_output_kind(raw))
+            return
+        try:
             result = self._memory_writer(items)
             if hasattr(result, "__await__"):
                 result = await result
-            added = result if isinstance(result, int) and not isinstance(result, bool) else len(items)
-            usage["reply_chars"] = sum(len(item) for item in items)
-            await self._write_memory_usage(usage)
-            _logger.info("memory_write_succeeded conversation={} extracted={} added={}",
-                         self.claims.conversation_id, len(items), added)
-            self._remembered = (self._remembered + items)[-MAX_MEMORY_ITEMS:]
         except asyncio.CancelledError:
-            _logger.warning("memory_extraction_cancelled conversation={}", self.claims.conversation_id)
+            _logger.warning("memory_extraction_cancelled conversation={}", conversation_id)
             raise
         except Exception as error:
-            _logger.warning("memory_extraction_failed conversation={} error_type={}",
-                            self.claims.conversation_id, type(error).__name__)
+            _logger.warning("memory_write_failed conversation={} extracted={} error_type={}",
+                            conversation_id, len(items), type(error).__name__)
             return
+        added = result if isinstance(result, int) and not isinstance(result, bool) else len(items)
+        _logger.info("memory_write_succeeded conversation={} extracted={} added={}",
+                     conversation_id, len(items), added)
+        self._remembered = (self._remembered + items)[-MAX_MEMORY_ITEMS:]
 
     async def _write_memory_usage(self, usage: dict[str, Any]) -> None:
         if self._memory_usage_writer is None:
@@ -491,16 +525,22 @@ class PublicConversationSession:
                             self.claims.conversation_id, type(error).__name__)
 
     async def drain_memory_tasks(self) -> None:
-        if not self._memory_tasks:
+        """连接关闭前等提炼做完，最多等 MEMORY_DRAIN_TIMEOUT_SECONDS 秒。
+
+        超时的任务不取消，留在后台继续写入；这里只记一条日志。
+        """
+        pending = tuple(self._memory_tasks)
+        if not pending:
             return
-        try:
-            await asyncio.wait_for(
-                asyncio.gather(*tuple(self._memory_tasks), return_exceptions=True),
-                timeout=MEMORY_DRAIN_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
+        _done, still_running = await asyncio.wait(pending, timeout=MEMORY_DRAIN_TIMEOUT_SECONDS)
+        if still_running:
             _logger.warning("memory_extraction_drain_timeout conversation={} pending={}",
-                            self.claims.conversation_id, len(self._memory_tasks))
+                            self.claims.conversation_id, len(still_running))
+
+    def log_restored(self, remembers: bool) -> None:
+        """会话开始时接上了多少轮历史、多少条记忆、这次会不会提炼新记忆。只记数量。"""
+        _logger.info("conversation_restored conversation={} history_turns={} memories={} remembers={}",
+                     self.claims.conversation_id, len(self._history), len(self._remembered), remembers)
 
     def log_history_restore_failure(self, kind: str, error: Exception) -> None:
         _logger.warning("conversation_restore_failed conversation={} kind={} error_type={}",
@@ -630,7 +670,6 @@ class PublicConversationSession:
         if crisis and CRISIS_NOTICE not in visible:
             # 求助信息由系统补上，不依赖模型记得写，也不会被模型写错号码。
             visible = await self._emit_delta(turn_id, visible, "\n" + CRISIS_NOTICE, events, emit)
-        self._llm_usages[turn_id] = dict(getattr(self._llm, "last_usage", None) or {})
         # 回复的文字到这里已经完整显示给用户了。从现在起这一轮就要记下来，不等语音读完：
         # 用户可能在听到一半时关掉页面、开口打断，语音合成也可能失败，这些都不该让角色忘掉刚说过的话。
         # 记录和朗读同时进行，所以不会拖慢最后一句的语音。
@@ -1383,7 +1422,8 @@ class PublicConversationSession:
         first_text = self._turn_first_text_at.pop(turn_id, None)
         now = time.monotonic()
         model = self.runtime_models.get("LLM") or {}
-        reported = self._llm_usages.pop(turn_id, None)
+        # 提炼记忆用的是另一个 provider 实例（_memory_llm），这里读到的只会是主回复的用量。
+        reported = getattr(self._llm, "last_usage", None)
         usage: dict[str, Any] = {
             "input_mode": self._turn_modes.pop(turn_id, "text"),
             "llm_model": str(model.get("model_name") or "")[:128],

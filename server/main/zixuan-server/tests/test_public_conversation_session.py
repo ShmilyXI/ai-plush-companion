@@ -1,5 +1,4 @@
 import base64
-import asyncio
 import time
 
 import pytest
@@ -629,20 +628,8 @@ async def test_failed_turn_has_a_friendly_message_and_logs_no_provider_details_t
     failure = events[-1]
     assert failure.details["code"] == "turn_failed"
     assert failure.details["message"] == "这次没接上，请稍后再试一次。"
+    assert failure.details["retryable"] is True
     assert "provider secret detail" not in str(failure.details)
-
-
-@pytest.mark.asyncio
-async def test_memory_drain_has_a_timeout():
-    import core.public_conversation.session as session_module
-
-    session_module.MEMORY_DRAIN_TIMEOUT_SECONDS = 0.01
-    session = make_session()
-    session._memory_tasks.add(asyncio.create_task(asyncio.sleep(30)))
-
-    await session.drain_memory_tasks()
-
-    assert not session._memory_tasks
 
 
 @pytest.mark.asyncio

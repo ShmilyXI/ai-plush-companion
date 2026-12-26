@@ -1,6 +1,7 @@
 package zixuan.modules.conversation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,7 +73,8 @@ class PublicConversationServiceTest {
         assertEquals(4, bundle.agentVersion());
         assertEquals("public:7:agent-a:" + result.conversationId(), bundle.config().get("memoryNamespace"));
         assertEquals(Boolean.TRUE, bundle.config().get("historyThread"));
-        assertEquals(Boolean.TRUE, bundle.config().get("memoryEnabled"));
+        // 角色级记忆开关缺省不下发，运行时按“明确为 false 才关”处理。
+        assertFalse(bundle.config().containsKey("memoryEnabled"));
         assertEquals("secret", ((Map<?, ?>) bundle.runtimeModels().get("LLM")).get("api_key"));
     }
 
