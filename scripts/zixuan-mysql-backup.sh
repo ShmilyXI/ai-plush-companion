@@ -2,6 +2,8 @@
 # Export the local Zixuan MySQL database to an encrypted archive outside the repository.
 set -euo pipefail
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
 CONFIG_DIR="${ZIXUAN_LOCAL_CONFIG_DIR:-$HOME/.config/zixuan-local}"
 ENV_FILE="${ZIXUAN_BACKUP_ENV_FILE:-$CONFIG_DIR/mysql-backup.env}"
 if [ ! -r "$ENV_FILE" ]; then
