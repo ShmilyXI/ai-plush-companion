@@ -71,6 +71,8 @@ class PublicConversationServiceTest {
         assertEquals("agent-a", bundle.agentId());
         assertEquals(4, bundle.agentVersion());
         assertEquals("public:7:agent-a:" + result.conversationId(), bundle.config().get("memoryNamespace"));
+        assertEquals(Boolean.TRUE, bundle.config().get("historyThread"));
+        assertEquals(Boolean.TRUE, bundle.config().get("memoryEnabled"));
         assertEquals("secret", ((Map<?, ?>) bundle.runtimeModels().get("LLM")).get("api_key"));
     }
 

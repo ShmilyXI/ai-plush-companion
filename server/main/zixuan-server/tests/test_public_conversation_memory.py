@@ -28,7 +28,7 @@ def session_with(llm, writer=None, config=None):
         RuntimeTokenClaims("conversation-memory", "user-a", "agent-a", 1,
                            ("conversation:text",), ("text",), ("text",), now - 1, now + 900),
         {"conversation_id": "conversation-memory", "agent_id": "agent-a", "agent_version": 1,
-         "config": config or {}, "runtime_models": {}},
+         "config": {"historyThread": True, "memoryEnabled": True, **(config or {})}, "runtime_models": {}},
         llm_factory=lambda _model: llm, memory_writer=writer,
     )
 
@@ -66,6 +66,19 @@ async def test_a_turn_adds_what_is_worth_remembering_and_the_next_turn_already_k
 
     llm = RecordingLlm()
     session = session_with(llm, writer)
+
+    await session.handle_text(TextTurnInput("request-a", "我养了一只猫，叫年糕"))
+    await settle(session)
+
+    assert written == [["用户养了一只叫年糕的猫"]]
+
+
+@pytest.mark.asyncio
+async def test_web_role_memory_is_enabled_even_when_legacy_memory_model_is_nomem():
+    written = []
+    llm = RecordingLlm()
+    session = session_with(llm, lambda items: written.append(items),
+                           {"memModelId": "Memory_nomem", "chatHistoryConf": 0})
 
     await session.handle_text(TextTurnInput("request-a", "我养了一只猫，叫年糕"))
     await settle(session)

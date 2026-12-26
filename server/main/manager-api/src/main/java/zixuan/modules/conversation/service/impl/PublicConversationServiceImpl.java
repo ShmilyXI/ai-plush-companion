@@ -160,7 +160,10 @@ public class PublicConversationServiceImpl implements PublicConversationService 
         publicConfig.put("memoryNamespace", "public:" + userId + ":" + agent.getId() + ":" + conversationId);
         publicConfig.put("profileMemoryNamespace", "companion:" + userId + ":" + agent.getId());
         // 登录用户的对话计入“用户 + 角色”的对话记录；API Key 背后是不同的终端用户，不能合并。
+        // 网页陪伴角色的长期记忆由 public conversation 自己提炼和保存，不受设备 Memory_nomem 模型配置影响。
+        // API Key 会话仍关闭跨会话线程和记忆，设备运行时继续使用原有的记忆模型开关。
         publicConfig.put(ConversationThreadService.ENABLED_KEY, firstParty);
+        publicConfig.put("memoryEnabled", firstParty);
         if (turnBudget != null) publicConfig.put(ConversationUsageService.TURN_BUDGET_KEY, turnBudget);
         // 登录用户隔了一段时间再打开时，角色会主动开口。间隔由运营配置，0 表示关闭。
         int openingGapHours = firstParty ? openingGapHours() : 0;

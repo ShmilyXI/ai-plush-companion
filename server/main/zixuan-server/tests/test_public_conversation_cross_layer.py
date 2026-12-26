@@ -80,7 +80,7 @@ class ThreadRuntimeClient(FakeRuntimeClient):
 
     async def bundle(self, conversation_id):
         bundle = await super().bundle(conversation_id)
-        bundle["config"] = {"systemPrompt": "测试角色", "historyThread": self.enabled}
+        bundle["config"] = {"systemPrompt": "测试角色", "historyThread": self.enabled, "memoryEnabled": self.enabled}
         return bundle
 
     async def thread(self, conversation_id, limit):

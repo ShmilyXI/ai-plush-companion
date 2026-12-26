@@ -159,7 +159,11 @@ class PublicConversationService:
         rememberer = getattr(self.runtime_client, "remember", None)
         usage_writer = getattr(self.runtime_client, "record_usage", None)
         # 只有第一方登录用户的对话才有“用户 + 角色”的记忆，和对话记录是同一个开关。
-        remembers = bool((normalized_bundle.get("config") or {}).get("historyThread")) and callable(rememberer)
+        remembers = (
+            bool((normalized_bundle.get("config") or {}).get("historyThread"))
+            and (normalized_bundle.get("config") or {}).get("memoryEnabled") is not False
+            and callable(rememberer)
+        )
         session = PublicConversationSession(
             claims,
             normalized_bundle,
