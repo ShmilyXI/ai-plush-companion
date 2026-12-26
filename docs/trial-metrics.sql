@@ -14,8 +14,12 @@
 -- 两种库都能直接跑。如果以后记忆用量不再写 input_mode = 'memory'，就要换成新库写法。
 --
 -- 「今天」按上海时间算，不依赖数据库的时区设置：DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR)。
+--
+-- 时间列的时区见 docs/product-analytics.md。ai_invite_code_use.used_at 存的是 UTC，和上海日期比较前先把
+-- @trial_start 换成 UTC 时刻（@trial_start_utc），否则试用第一天上海时间 0 点到 8 点注册的人会被漏掉。
 
 SET @trial_start = DATE('2026-12-01');
+SET @trial_start_utc = TIMESTAMP(@trial_start) - INTERVAL 8 HOUR;
 
 -- 1. 首次对话完成率：试用用户里完成过至少一轮主回复的比例。
 WITH trial_users AS (
@@ -25,7 +29,7 @@ WITH trial_users AS (
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
     AND code.code NOT IN ('TEST_BATCH_CODE')
-    AND use_log.used_at >= @trial_start
+    AND use_log.used_at >= @trial_start_utc
 ), replied AS (
   SELECT DISTINCT user_id
   FROM ai_conversation_usage
@@ -47,7 +51,7 @@ WITH trial_users AS (
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
     AND code.code NOT IN ('TEST_BATCH_CODE')
-    AND use_log.used_at >= @trial_start
+    AND use_log.used_at >= @trial_start_utc
 ), replies AS (
   SELECT usage_row.user_id, usage_row.usage_date
   FROM ai_conversation_usage usage_row
@@ -81,7 +85,7 @@ WITH trial_users AS (
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
     AND code.code NOT IN ('TEST_BATCH_CODE')
-    AND use_log.used_at >= @trial_start
+    AND use_log.used_at >= @trial_start_utc
 ), reply_rows AS (
   SELECT usage_row.user_id, usage_row.created_at,
          CASE WHEN LAG(usage_row.created_at) OVER (PARTITION BY usage_row.user_id ORDER BY usage_row.created_at) IS NULL
@@ -141,7 +145,7 @@ WITH trial_users AS (
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
     AND code.code NOT IN ('TEST_BATCH_CODE')
-    AND use_log.used_at >= @trial_start
+    AND use_log.used_at >= @trial_start_utc
 ), opened_days AS (
   SELECT DISTINCT e.user_id, e.event_date
   FROM ai_client_event e

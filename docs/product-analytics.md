@@ -77,6 +77,32 @@
 
 只有手机号登录的用户会上报事件。从管理台进入的会话不上报。
 
+## 时间列的时区
+
+库里的时间列不是同一个时区，按天统计或跨表比较时间之前先看这张表。
+
+| 列 | 存的是 | 怎么写进去的 |
+|---|---|---|
+| `ai_conversation_usage.usage_date` | 上海日期 | Java 按 Asia/Shanghai 算出当天日期再写入 |
+| `ai_client_event.event_date` | 上海日期 | 同上 |
+| `ai_client_event.created_at` | MySQL 所在系统的本地时间，本机是上海时间 | SQL 里的 `NOW(3)`，取 MySQL 会话时区，连接没有设置，用的是系统时区 |
+| `ai_conversation_usage.created_at` | UTC | Java 写入 `java.util.Date` |
+| `ai_conversation_turn.created_at` | UTC | 同上 |
+| `ai_conversation_memory.created_at` | UTC | 同上 |
+| `ai_invite_code_use.used_at` | UTC | 同上 |
+| `sys_user.create_date` | UTC | MyBatis-Plus 自动填充的 `java.util.Date` |
+
+原因是 manager-api 的 JDBC 地址带了 `serverTimezone=UTC`。MySQL Connector/J 把 Java 的 `Date` 换算成 UTC 的年月日时分秒写进 `DATETIME`，读回来时也按 UTC 解释，所以 Java 里拿到的时刻是对的。SQL 里直接写的 `NOW()` 和列默认值 `CURRENT_TIMESTAMP` 不经过这层换算，用的是 MySQL 会话的时区。本机 MySQL 的 `time_zone` 是 `SYSTEM`，系统时区是上海，所以这几列是上海时间。
+
+验证方法（只读）：同一个用户的 `ai_client_event.created_at` 比对应的 `ai_invite_code_use.used_at` 晚 8 小时；`ai_conversation_usage` 里四分之一以上的行 `DATE(created_at)` 和 `usage_date` 不是同一天，都是上海时间 0 点到 8 点之间的对话。
+
+对统计的影响：
+
+- 管理台的留存、首字耗时按 `usage_date` 算天，注册时间在 Java 里按 Asia/Shanghai 折算，不受影响。
+- `docs/trial-metrics.sql` 的第 1、2、5 条按 `usage_date` 和 `event_date` 算天，不受影响。第 3 条只在 `ai_conversation_usage` 一张表里算时间差，两端时区相同，不受影响。
+- `docs/trial-metrics.sql` 筛选试用用户时用 `ai_invite_code_use.used_at` 和上海日期 `@trial_start` 比较。`used_at` 是 UTC，试用第一天上海时间 0 点到 8 点注册的人会被漏掉，查询里已经先把 `@trial_start` 换算成 UTC 再比较。
+- 手写查询时，不要拿 UTC 列直接取 `DATE()` 当上海日期，也不要和 `ai_client_event.created_at` 直接相减。需要上海时间时用 `created_at + INTERVAL 8 HOUR`。
+
 ## 尚未处理
 
 - 没有按角色、按输入方式拆分的留存。
