@@ -7,6 +7,7 @@ from core.public_conversation.protocol import RuntimeTokenClaims, TextTurnInput
 from core.public_conversation.safety import PLATFORM_SAFETY_POLICY
 from core.public_conversation.session import (
     MEMORY_EXTRACTION_PROMPT,
+    RECALL_FIDELITY_NOTE,
     PublicConversationSession,
     memory_extraction_dialogue,
     parse_memory_items,
@@ -60,6 +61,35 @@ async def test_what_the_role_remembers_goes_into_the_prompt_along_with_its_name_
     assert "- 用户下个月有一场面试" in system and "- 用户不吃香菜" in system
     # 平台守则仍然在最后，排在角色设定和记忆之后。
     assert system.index("用户不吃香菜") < system.index(PLATFORM_SAFETY_POLICY.strip())
+
+
+@pytest.mark.asyncio
+async def test_recalling_a_memory_or_earlier_chat_must_not_add_details_the_user_never_gave():
+    llm = RecordingLlm()
+    session = session_with(llm, config={"systemPrompt": "你是用户的朋友。"})
+    session.seed_memories(["用户12月28日项目出了岔子，被领导当众批评了"])
+
+    await session.handle_text(TextTurnInput("request-a", "你还记得是因为什么吗"))
+
+    system = llm.dialogues[0][0]["content"]
+    assert RECALL_FIDELITY_NOTE in system
+    assert "上午" in RECALL_FIDELITY_NOTE and "地点" in RECALL_FIDELITY_NOTE and "人物" in RECALL_FIDELITY_NOTE
+    assert "按现在的时间去推测" in RECALL_FIDELITY_NOTE
+    assert system.index("<now>") < system.index(RECALL_FIDELITY_NOTE) < system.index("<platform_safety>")
+
+
+@pytest.mark.asyncio
+async def test_the_recall_note_is_left_out_when_there_is_nothing_to_recall_yet():
+    llm = RecordingLlm()
+    session = session_with(llm, config={"systemPrompt": "你是用户的朋友。"})
+
+    await session.handle_text(TextTurnInput("request-a", "今天有点累"))
+    assert RECALL_FIDELITY_NOTE not in llm.dialogues[0][0]["content"]
+
+    # 有了上一轮，回复里可能会提到它，就要带上。
+    await session.handle_text(TextTurnInput("request-b", "刚才说到哪了"))
+    second = next(d for d in llm.dialogues[1:] if "只输出一个 JSON 数组" not in d[0]["content"])
+    assert RECALL_FIDELITY_NOTE in second[0]["content"]
 
 
 @pytest.mark.asyncio

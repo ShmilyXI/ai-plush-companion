@@ -146,6 +146,15 @@ def memory_extraction_dialogue(remembered: list[str], text: str, reply: str,
     ]
 
 
+# 接上记忆或之前的聊天时，模型会顺手补上没说过的细节：用户只说了“今天项目出了岔子”，
+# 它按现在的时间说成“今天上午项目出了岔子”。有可回忆的内容时附上这句。
+RECALL_FIDELITY_NOTE = (
+    "提到记得的事或之前聊过的事时，只说记下来的、用户自己说过的内容，"
+    "不要补上他没提过的时间（比如上午、昨晚、几点）、地点、人物或经过，"
+    "也不要按现在的时间去推测事情是什么时候发生的。不确定的细节就不说，想知道可以问他。"
+)
+
+
 def turn_boundary_instruction(crisis: bool, signals: tuple[str, ...]) -> str:
     """这一轮附在平台守则后面的指示。
 
@@ -445,6 +454,8 @@ class PublicConversationSession:
         now = datetime.now(LOCAL_ZONE)
         recent, marked = self._recent_turns(now, headed)
         prompt = f"{prompt}{now_context(now, marked, usage_note=True)}".strip()
+        if self._remembered or recent or (memory_text and memory_text.strip()):
+            prompt = f"{prompt}\n\n{RECALL_FIDELITY_NOTE}".strip()
         # 平台守则对所有角色生效，放在角色设定和时间之后，优先于角色设定。
         prompt = f"{prompt}{PLATFORM_SAFETY_POLICY}".strip()
         prompt = f"{prompt}{turn_boundary_instruction(crisis, signals)}".strip()
