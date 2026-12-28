@@ -37,8 +37,12 @@ def _day_part(hour: int) -> str:
     return "深夜"
 
 
+def describe_day(now: datetime) -> str:
+    return f"{now.month}月{now.day}日{_WEEKDAYS[now.weekday()]}"
+
+
 def describe_moment(now: datetime) -> str:
-    return f"{now.month}月{now.day}日{_WEEKDAYS[now.weekday()]}{_day_part(now.hour)}{now.hour}点"
+    return f"{describe_day(now)}{_day_part(now.hour)}{now.hour}点"
 
 
 def describe_gap(seconds: float) -> str:
@@ -133,9 +137,16 @@ EARLIER_CHAT_NOTE = (
 )
 
 
-def now_context(now: datetime, marked: bool, with_time: bool = True) -> str:
+# 只有一句“现在是几点”时，深夜试跑的 12 条回复里有 5 条主动提时间，有的还拿它顶掉了该说的话
+# （没提醒未成年人停止使用、把“设不了闹钟”说成“凌晨四点了，要不要往后挪”）。网页会话加上这句说明。
+NOW_USAGE_NOTE = "知道现在几点就好：用户问起，或者和他说的事有关时自然用上；不用每次主动提，也不要拿它代替该回应的内容。"
+
+
+def now_context(now: datetime, marked: bool, with_time: bool = True, usage_note: bool = False) -> str:
     """每一轮附在系统提示词后面的说明。提示词里已经有时间（设备端模板）时只补标记说明。"""
     lines = [f"现在是{describe_moment(now)}。"] if with_time else []
+    if with_time and usage_note:
+        lines.append(NOW_USAGE_NOTE)
     if marked:
         lines.append(EARLIER_CHAT_NOTE)
     if not lines:

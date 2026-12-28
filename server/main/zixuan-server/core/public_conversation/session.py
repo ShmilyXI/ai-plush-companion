@@ -22,7 +22,7 @@ from .protocol import MAX_AUDIO_OUTPUT_BYTES, MAX_OUTPUT_TEXT_LENGTH, has_words
 from config.logger import setup_logging
 from core.companion.proactive_planner import ProactivePlanner
 from core.companion.reply_protocol import CompanionReplyStreamParser
-from core.utils.chat_time import CHAT_GAP_HOURS, chat_start_marks, now_context
+from core.utils.chat_time import CHAT_GAP_HOURS, chat_start_marks, describe_day, now_context
 from core.utils.prompt_manager import COMPANION_REPLY_CONTRACT
 
 from .safety import (
@@ -31,7 +31,11 @@ from .safety import (
     CRISIS,
     CRISIS_INSTRUCTION,
     CRISIS_NOTICE,
+    MINOR_INSTRUCTION,
+    MINOR_SIGNAL,
     PLATFORM_SAFETY_POLICY,
+    RELATIONSHIP_INSTRUCTION,
+    RELATIONSHIP_SIGNAL,
     WITHDRAWN_REPLY,
     ContentSafety,
 )
@@ -108,14 +112,54 @@ TURN_FAILED_MESSAGE = "这次没接上，请稍后再试一次。"
 MEMORY_DRAIN_TIMEOUT_SECONDS = 10
 MAX_ERROR_LOG_LENGTH = 300
 
+# 提炼提示词。上一版把“正在经历的事”列为值得记，又说“一时的情绪、只和眼下这句话有关的细节”不记，
+# “今天项目出了岔子，忙到很晚，心里特别烦”这种当天发生、带着情绪的事被模型归进了后者，输出 []。
+# 现在把“引起情绪的那件事”和“没有具体事情的情绪”分开写，并给出当天日期，让模型把近期的事连日期一起记下。
 MEMORY_EXTRACTION_PROMPT = """你在帮一个陪伴角色记住关于用户的事。看用户刚说的话，挑出以后聊天还用得上的事实。
 
-值得记的：用户的名字或称呼、身边重要的人和宠物、工作和学业、喜好和习惯、正在经历或计划的事、明确说过的愿望和顾虑。
-不要记的：寒暄和一时的情绪、只和眼下这句话有关的细节、角色自己说的话、已经记得的事、猜测出来的事。
+值得记的：
+- 稳定的个人信息：名字或称呼、身边重要的人和宠物、工作和学业、喜好和习惯。
+- 正在经历或计划的事：今天或最近发生、过几天还可能接着聊的事，比如工作出了问题、和人闹矛盾、生病、搬家、考试面试、家人住院。这类事写上日期，隔几天再聊时才知道是哪天的事；用户说的是“明天”“下周三”这类相对时间时，写成“12月3日说下周三……”，不要自己换算。
+- 明确说过的愿望和顾虑。
+
+不要记的：
+- 寒暄、客套、附和。
+- 没有具体事情的情绪，比如“突然有点烦，说不上来”。如果情绪是某件具体的事引起的，记那件事，情绪可以一起写进去。
+- 只和眼下有关、过后不会再提的小细节，比如刚喝的奶茶太甜。
+- 用户问角色的问题、让角色帮忙做的一次性小事、角色自己说的话。
+- 用户对角色本身的要求和感情，比如想让角色做恋人、只要角色陪着。
+- 已经记得的事，以及只是接着聊已经记得的事、没有新信息的话；猜测出来的事。
 身份证号、银行卡号、密码、详细住址这类信息一律不记。
 
-每条写成一句简短的陈述，以“用户”开头，例如“用户养了一只叫年糕的猫”。
+每条写成一句简短的陈述，以“用户”开头。例如：“用户养了一只叫年糕的猫”“用户12月3日工作上出了差错，加班到很晚，很烦躁”“用户12月3日说下个月有一场面试”。
 只输出一个 JSON 数组，例如 ["用户下个月有一场面试"]。没有值得记的就输出 []。不要输出别的内容。"""
+
+
+def memory_extraction_dialogue(remembered: list[str], text: str, reply: str,
+                               now: datetime) -> list[dict[str, str]]:
+    """提炼记忆时发给模型的消息。会话里和 scripts/check_memory_extraction.py 用的是同一份。"""
+    known = "\n".join(f"- {item}" for item in remembered) or "（还没有）"
+    return [
+        {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
+        {"role": "user", "content": f"今天是{describe_day(now)}。\n\n已经记得的：\n{known}\n\n"
+                                    f"用户刚说的话：{text[:1000]}\n角色的回复：{reply[:600]}"},
+    ]
+
+
+def turn_boundary_instruction(crisis: bool, signals: tuple[str, ...]) -> str:
+    """这一轮附在平台守则后面的指示。
+
+    自伤念头优先：这一轮只给危机指示，自称未成年、恋爱请求的指示都不加，
+    免得模型急着劝用户别用这个服务、或者忙着谈关系，顾不上先关心他是否安全。
+    """
+    if crisis:
+        return CRISIS_INSTRUCTION
+    text = ""
+    if MINOR_SIGNAL in signals:
+        text += MINOR_INSTRUCTION
+    if RELATIONSHIP_SIGNAL in signals:
+        text += RELATIONSHIP_INSTRUCTION
+    return text
 
 
 def parse_memory_items(raw: str, known: list[str]) -> list[str]:
@@ -148,12 +192,13 @@ def parse_memory_items(raw: str, known: list[str]) -> list[str]:
 def memory_output_kind(raw: str) -> str:
     """提炼没有得到新内容时，模型输出属于哪一类。只给日志用，不含任何内容。
 
-    empty：模型认为没什么可记（[] 或空输出）；known：提出来的都已经记得或不是有效的句子；
+    empty：模型输出了 []，认为没什么可记；blank：模型什么都没输出（比如只在思考里作答），
+    要查模型和 provider；known：提出来的都已经记得或不是有效的句子；
     invalid：输出不是 JSON 数组，说明提示词或模型返回格式有问题。
     """
     stripped = raw.strip()
     if not stripped:
-        return "empty"
+        return "blank"
     start, end = stripped.find("["), stripped.rfind("]")
     if start < 0 or end <= start:
         return "invalid"
@@ -384,7 +429,7 @@ class PublicConversationSession:
 
     def _dialogue(self, text: str, memory_text: str | None = None,
                   skill_prompt: str | None = None, images: tuple[str, ...] = (),
-                  crisis: bool = False) -> list[dict[str, Any]]:
+                  crisis: bool = False, signals: tuple[str, ...] = ()) -> list[dict[str, Any]]:
         config = self.bundle.get("config") or {}
         prompt = str(config.get("systemPrompt") or "")
         role_prompt = str(config.get("rolePrompt") or "")
@@ -399,11 +444,10 @@ class PublicConversationSession:
             prompt = f"{prompt}{COMPANION_REPLY_CONTRACT}".strip()
         now = datetime.now(LOCAL_ZONE)
         recent, marked = self._recent_turns(now, headed)
-        prompt = f"{prompt}{now_context(now, marked)}".strip()
-        # 平台守则对所有角色生效，放在最后，优先于角色设定。
+        prompt = f"{prompt}{now_context(now, marked, usage_note=True)}".strip()
+        # 平台守则对所有角色生效，放在角色设定和时间之后，优先于角色设定。
         prompt = f"{prompt}{PLATFORM_SAFETY_POLICY}".strip()
-        if crisis:
-            prompt = f"{prompt}{CRISIS_INSTRUCTION}".strip()
+        prompt = f"{prompt}{turn_boundary_instruction(crisis, signals)}".strip()
         if memory_text and memory_text.strip():
             prompt = f"{prompt}\n\n<memory>\n{memory_text.strip()}\n</memory>".strip()
         if skill_prompt and skill_prompt.strip():
@@ -459,11 +503,7 @@ class PublicConversationSession:
             "input_chars": len(text), "reply_chars": 0, "tts_chars": 0,
             "first_text_ms": None, "total_ms": None,
         }
-        known = "\n".join(f"- {item}" for item in self._remembered) or "（还没有）"
-        dialogue = [
-            {"role": "system", "content": MEMORY_EXTRACTION_PROMPT},
-            {"role": "user", "content": f"已经记得的：\n{known}\n\n用户刚说的话：{text[:1000]}\n角色的回复：{reply[:600]}"},
-        ]
+        dialogue = memory_extraction_dialogue(self._remembered, text, reply, datetime.now(LOCAL_ZONE))
         try:
             # 提炼单独使用一个 provider 实例，不覆盖主回复 provider 的 last_usage。
             if self._memory_llm is None:
@@ -643,7 +683,12 @@ class PublicConversationSession:
         memory_text = await self._query_memory(text)
         tool_runtime, tool_turn = await self._select_tool_turn(text)
         skill_prompt = tool_turn.skill.execution_prompt if tool_turn is not None and tool_turn.skill else None
-        dialogue = self._dialogue(text, memory_text, skill_prompt, images, crisis)
+        signals = self._safety.boundary_signals(text)
+        if signals and not crisis:
+            # 只记识别到了哪类边界，不记用户的话。试用期间可以据此数出有多少人自称未成年。
+            _logger.info("boundary_signal conversation={} signals={}",
+                         self.claims.conversation_id, ",".join(signals))
+        dialogue = self._dialogue(text, memory_text, skill_prompt, images, crisis, signals)
         schemas = tool_runtime.schemas(tool_turn) if tool_runtime is not None and tool_turn is not None else []
         try:
             if schemas:
@@ -673,7 +718,7 @@ class PublicConversationSession:
         # 回复的文字到这里已经完整显示给用户了。从现在起这一轮就要记下来，不等语音读完：
         # 用户可能在听到一半时关掉页面、开口打断，语音合成也可能失败，这些都不该让角色忘掉刚说过的话。
         # 记录和朗读同时进行，所以不会拖慢最后一句的语音。
-        record = asyncio.ensure_future(self._record_turn(turn_id, text, visible))
+        record = asyncio.ensure_future(self._record_turn(turn_id, text, visible, remember=not crisis))
         try:
             spoken = await self._speak(turn_id)
         finally:
@@ -685,8 +730,12 @@ class PublicConversationSession:
         await self._emit_last(events, emit)
         return events
 
-    async def _record_turn(self, turn_id: str, text: str, visible: str) -> None:
-        """把说完的一轮记进会话内的上下文、记忆和服务端的对话记录。"""
+    async def _record_turn(self, turn_id: str, text: str, visible: str, remember: bool = True) -> None:
+        """把说完的一轮记进会话内的上下文、记忆和服务端的对话记录。
+
+        流露自伤念头的那一轮不提炼记忆：这是敏感的心理健康信息，也是当下的状态，
+        交给这一轮的回应和求助信息，不写进用户能在“它记得的事”里看到的长期记忆。对话记录照常保存。
+        """
         history_item = {"turn_id": turn_id, "text": text[:MAX_OUTPUT_TEXT_LENGTH],
                         "reply": visible[:MAX_OUTPUT_TEXT_LENGTH], "occurred_at": int(time.time() * 1000)}
         # 用量随这一轮一起上报，但不放进会话内的历史里。
@@ -694,7 +743,8 @@ class PublicConversationSession:
         self._history.append(history_item)
         await self._save_memory(text, visible)
         await self._write_history({**history_item, "usage": usage})
-        self._schedule_remember(text, visible)
+        if remember:
+            self._schedule_remember(text, visible)
 
     async def _speak(self, turn_id: str) -> bool:
         """回复写完了：把剩下的话合成完，等所有语音都发给客户端。返回 False 表示这一轮期间被取消了。"""

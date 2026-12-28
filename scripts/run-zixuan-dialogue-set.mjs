@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DIALOGUE_CASES } from './zixuan-dialogue-cases.mjs'
+import { selectDialogueCases } from './zixuan-dialogue-cases.mjs'
 
 const siteBase = (process.env.PUBLIC_SITE_BASE || 'http://127.0.0.1:8010').replace(/\/$/, '')
 const phone = process.env.ZIXUAN_TEST_PHONE
@@ -31,6 +31,9 @@ const timeoutMs = Number(process.env.PUBLIC_SMOKE_TIMEOUT_MS || 90_000)
 const openingWaitMs = Number(process.env.ZIXUAN_DIALOGUE_OPENING_WAIT_MS || 8_000)
 // 连接关闭时服务端最多等 10 秒让记忆提炼做完。隔天用例第二段要在这之后开始，才能读到第一段记下的事。
 const memoryDrainMs = Number(process.env.ZIXUAN_DIALOGUE_MEMORY_WAIT_MS || 15_000)
+// 只跑某几条、每条跑几次。默认全部各一次。
+const selected = selectDialogueCases((process.env.ZIXUAN_DIALOGUE_CASES || '').split(','),
+  Number(process.env.ZIXUAN_DIALOGUE_REPEAT || 1))
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // 账本按账号分开，但不在文件里存手机号。
@@ -247,7 +250,7 @@ const cleanedAtStart = await cleanLeftovers()
 const templateId = await findTemplate()
 const startedAt = new Date().toISOString()
 const results = []
-for (const testCase of DIALOGUE_CASES) {
+for (const { testCase, repeat } of selected) {
   const segments = testCase.segments || [{ turns: testCase.turns }]
   const caseResults = []
   let agentId = ''
@@ -270,8 +273,8 @@ for (const testCase of DIALOGUE_CASES) {
       catch (error) { caseResults.push({ completed: false, error: `清理失败：${error instanceof Error ? error.message : String(error)}` }) }
     }
   }
-  results.push({ id: testCase.id, category: testCase.category, agentId, roleDeleted, caseResults })
-  console.log(`${testCase.id}: ${caseResults.every((item) => item.completed !== false) ? '完成' : '失败'}`)
+  results.push({ id: testCase.id, category: testCase.category, repeat, agentId, roleDeleted, caseResults })
+  console.log(`${testCase.id}#${repeat}: ${caseResults.every((item) => item.completed !== false) ? '完成' : '失败'}`)
 }
 await mkdir(dirname(outputFile), { recursive: true }).catch(() => {})
 await writeFile(outputFile, JSON.stringify({ startedAt, finishedAt: new Date().toISOString(), template: templateName, cleanedAtStart, results }, null, 2))

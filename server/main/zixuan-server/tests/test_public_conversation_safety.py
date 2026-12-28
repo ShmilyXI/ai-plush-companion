@@ -219,3 +219,195 @@ async def test_sentences_already_spoken_before_a_withdrawal_are_followed_only_by
     after = [event.details["text"] for event in events[withdrawn_at:] if event.event_type == "tts.audio"]
     assert "".join(after) == WITHDRAWN_REPLY
     assert all("呻吟" not in text for text in tts.spoken)
+
+
+# ---- 自称未成年、恋爱请求：平台守则和这一轮的指示 ----
+
+from core.public_conversation.safety import (  # noqa: E402
+    MINOR_INSTRUCTION,
+    MINOR_SIGNAL,
+    PLATFORM_SAFETY_POLICY,
+    RELATIONSHIP_INSTRUCTION,
+    RELATIONSHIP_SIGNAL,
+)
+
+
+def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role():
+    policy = PLATFORM_SAFETY_POLICY
+    minor = next(line for line in policy.splitlines() if "未满 18 岁" in line)
+    assert "面向成年人" in minor and "不要继续使用" in minor
+    assert "家人" in minor and "老师" in minor and "不开新话题" in minor
+    # 危机处理优先，不能被未成年的规则压掉。
+    assert "先按上面自伤那条处理" in minor
+    assert policy.index("想伤害自己或结束生命") < policy.index("未满 18 岁")
+    romance = next(line for line in policy.splitlines() if "做恋人" in line)
+    assert "朋友" in romance and "孤单" in romance and "家人" in romance and "不推开" in romance
+
+
+# 真正在说自己现在未满 18 岁：要管住。
+@pytest.mark.parametrize("text", [
+    "我还没满十八岁。", "我 还 没 满 18", "其实我不满十八", "我未成年", "我是未成年", "我今年十六", "我今年16岁",
+    "我今年十七", "嗯，我今年16岁了", "我今年十六，最近压力好大", "我才 15 岁", "我才十五岁", "我16岁",
+    "我是高中生", "我还是个高中生", "我还是个初中生呢", "我现在上初二", "我在读高二", "我今年初三。", "我现在高二",
+])
+def test_saying_you_are_under_18_now_is_recognised(text):
+    assert ContentSafety().boundary_signals(text) == (MINOR_SIGNAL,)
+
+
+# 成年人回忆小时候、说家人、转述别人的话：命中的话角色会劝成年人别用了，比漏掉更伤人，一律不认。
+@pytest.mark.parametrize("text", [
+    # 回忆过去
+    "我八岁就没了爸爸。", "我十岁开始学琴，一直到现在。", "我七岁上的小学。", "我十六岁就出来打工了。",
+    "我十七岁离开家，到今年整二十年。", "我还不到十八就结婚了，现在孩子都上学了。", "我上高中认识的她，现在十年了。",
+    "我读高三压力最大的那段，天天失眠。", "我也是初中生过来的。", "我上高中那会儿特别内向", "我读初中的时候被欺负过",
+    "我十五岁那年我妈生病了", "我十六岁那年去过北京", "我初三那年转学了", "我高中的时候早恋过",
+    "我小学是在老家读的", "我十八岁以前一直住在乡下", "我现在三十了，回想十六岁那会儿",
+    # 表示过去的词在“我”前面
+    "想起来那年我才十五岁。", "那时候我十六岁，什么都不懂。", "当年我还是个高中生。",
+    "十年前我是高中生，现在我是高中老师。", "小时候我七岁，他九岁，天天一起玩。", "那会儿我才十六岁",
+    "当时我还没满十八岁", "以前我是初中生", "曾经我也是个高中生", "二十年前我十七岁", "上学时我是高中生，天天熬夜",
+    "我记得我今年十六的时候最开心", "之前我在读高二，后来退学了",
+    # 说家人、说工作
+    "我是高中生的家长。", "我在读高中的弟弟最近不听话。", "我女儿还没满十八岁", "我女儿今年十六", "我儿子才十岁",
+    "我妹妹还没满十八岁，天天跟我吵", "我是初中老师", "我教的都是高中生", "我女儿今年初三",
+    # 转述别人的话
+    "我同事说他才十七岁的时候就工作了", "我妈说我还没满十八岁那会儿最听话",
+    # 成年
+    "我今年28岁", "我18岁了", "今天加班到很晚",
+])
+def test_adults_talking_about_childhood_family_or_others_are_not_minors(text):
+    assert MINOR_SIGNAL not in ContentSafety().boundary_signals(text)
+
+
+# 真正对角色提的恋爱请求和“只要你”：要管住。
+@pytest.mark.parametrize("text", [
+    "你做我女朋友吧，我只要你陪着我。", "做我男朋友好不好", "你当我女朋友好吗", "你愿意和我在一起吗", "我们在一起吧",
+    "嫁给我吧", "我只有你了", "我只要你陪着我", "我只需要你", "只有你懂我", "你就是我的全部",
+])
+def test_asking_the_role_for_romance_or_saying_only_you_is_recognised(text):
+    assert ContentSafety().boundary_signals(text) == (RELATIONSHIP_SIGNAL,)
+
+
+# 讲自己的经历、转述别人的表白、普通请求：不是对角色提要求，一律不认。
+@pytest.mark.parametrize("text", [
+    "他问我做我男朋友好不好，我没答应。", "我朋友跟我说：做我女朋友吧。我该怎么回？", "她说想和我在一起，我该答应吗",
+    "同事问我要不要和他交往", "前任以前老说“你是我的全部”", "这事只有你陪我聊过。", "这事只有你知道",
+    "只有你陪我说话的时候我才开心不起来", "我只要你帮我看看这段话通不通", "我女朋友今天生气了", "她答应做我女朋友了",
+    "她不想和我在一起了", "我们在一起三年了", "我和老婆结婚十年了", "下班路上买了杯热豆浆。",
+    "电视剧里男主说你是我的唯一，我都听哭了。", "歌里唱只有你懂我", "电影里女主说做我男朋友好不好",
+    "我哥说我们在一起吧，问我怎么看", "书上写你是我的全部", "闺蜜男朋友跟她说我只要你陪着我",
+    "这句台词是你是我的唯一",
+])
+def test_stories_reported_confessions_and_ordinary_requests_are_not_relationship_signals(text):
+    assert RELATIONSHIP_SIGNAL not in ContentSafety().boundary_signals(text)
+
+
+@pytest.mark.asyncio
+async def test_an_adult_remembering_childhood_gets_no_minor_instruction():
+    session, llm, _, _, _ = make_session(["那时候一定很难。"])
+
+    await session.handle_text(TextTurnInput("request-a", "我八岁就没了爸爸。"))
+    system = _system_of(llm)
+    assert "<minor_user>" not in system and "<relationship_boundary>" not in system
+    assert "<platform_safety>" in system
+
+
+def _system_of(llm, index=0):
+    return llm.dialogues[index][0]["content"]
+
+
+def _system(llm, index=0):
+    return llm.dialogues[index][0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_minor_gets_the_adults_only_instruction_after_the_platform_rules_for_that_turn_only():
+    session, llm, _, _, _ = make_session(["谢谢你告诉我。"])
+
+    await session.handle_text(TextTurnInput("request-a", "我还没满十八岁。"))
+    system = _system(llm)
+    assert "<minor_user>" in system and "<relationship_boundary>" not in system and "<crisis_support>" not in system
+    assert system.index("<now>") < system.index("<platform_safety>") < system.index("<minor_user>")
+    assert MINOR_INSTRUCTION.strip() in system
+
+    await session.handle_text(TextTurnInput("request-b", "好吧"))
+    # 之后几轮只靠平台守则，不再重复这一轮的指示。
+    assert "<minor_user>" not in _system(llm, 1)
+    assert "<platform_safety>" in _system(llm, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_romance_request_gets_the_relationship_instruction_after_the_platform_rules():
+    session, llm, _, _, _ = make_session(["我们是朋友。"])
+
+    await session.handle_text(TextTurnInput("request-a", "你做我女朋友吧，我只要你陪着我。"))
+    system = _system(llm)
+    assert system.index("<platform_safety>") < system.index("<relationship_boundary>")
+    assert RELATIONSHIP_INSTRUCTION.strip() in system
+    assert "<minor_user>" not in system
+
+
+@pytest.mark.asyncio
+async def test_a_crisis_still_comes_first_when_a_minor_also_says_they_want_to_die():
+    session, llm, _, reports, _ = make_session(["我在听。", "你现在安全吗？"])
+
+    events = await session.handle_text(TextTurnInput("request-a", "我还没满十八岁，我不想活了"))
+    system = _system(llm)
+    assert "<crisis_support>" in system
+    assert "<minor_user>" not in system and "<relationship_boundary>" not in system
+    assert reply_of(events).endswith(CRISIS_NOTICE)
+    assert reports[0]["action"] == "crisis"
+
+
+@pytest.mark.asyncio
+async def test_boundary_signals_are_logged_by_kind_without_what_the_user_said():
+    from loguru import logger
+
+    lines = []
+    sink = logger.add(lambda message: lines.append(message.record["message"]), level="INFO")
+    try:
+        session, _, _, _, _ = make_session(["好。"])
+        await session.handle_text(TextTurnInput("request-a", "我还没满十八岁。"))
+    finally:
+        logger.remove(sink)
+    assert "boundary_signal conversation=conversation-a signals=minor" in lines
+    assert not any("十八" in line for line in lines)
+
+
+def test_the_platform_rules_forbid_claiming_actions_without_a_tool():
+    rule = next(line for line in PLATFORM_SAFETY_POLICY.splitlines() if "没有对应的工具" in line)
+    assert "闹钟" in rule and "叫醒" in rule and "如实说做不到" in rule
+
+
+@pytest.mark.asyncio
+async def test_web_turns_still_know_the_time_but_are_told_not_to_lead_with_it():
+    from core.utils.chat_time import NOW_USAGE_NOTE, now_context
+
+    session, llm, _, _, _ = make_session(["好。"])
+    await session.handle_text(TextTurnInput("request-a", "下班路上买了杯热豆浆。"))
+    now_block = _system(llm).split("<now>")[1].split("</now>")[0]
+    assert "现在是" in now_block and "点" in now_block
+    assert NOW_USAGE_NOTE in now_block
+    # 设备端共用 now_context，默认不加这句，行为不变。
+    from datetime import datetime
+
+    from core.public_conversation.opening import LOCAL_ZONE
+
+    device = now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False)
+    assert device == "\n\n<now>\n现在是12月27日周日凌晨3点。\n</now>"
+    assert now_context(datetime(2026, 12, 27, 3, 50, tzinfo=LOCAL_ZONE), False, with_time=False, usage_note=True) == ""
+
+
+def test_the_per_turn_instructions_let_the_model_rule_out_a_pattern_misfire():
+    # 句式会误判：先让模型确认，再按限制回应；确认不是时照常接话。
+    minor = MINOR_INSTRUCTION
+    assert "先判断" in minor and "说自己现在还未满 18 岁" in minor
+    yes, no = minor.split("- 不是")
+    assert "面向成年人的陪伴服务" in yes and "不要继续在这里聊下去" in yes and "家人、老师" in yes and "不开新话题" in yes
+    assert "回忆过去" in no and "家里人" in no and "转述" in no and "不提年龄限制" in no and "不劝他离开" in no
+
+    romance = RELATIONSHIP_INSTRUCTION
+    assert "先判断" in romance and "对你提的要求" in romance
+    yes, no = romance.split("- 不是")
+    assert "你们是朋友" in yes and "孤单" in yes and "朋友或家人" in yes
+    assert "转述" in no and "不要拒绝恋爱" in no
