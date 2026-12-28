@@ -2,6 +2,7 @@ package zixuan.modules.security.service.impl;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.text.Normalizer;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
@@ -62,18 +63,32 @@ public class CaptchaServiceImpl implements CaptchaService {
 
     @Override
     public boolean validate(String uuid, String code, Boolean delete) {
-        if (StringUtils.isBlank(code)) {
+        String answer = cleanAnswer(code);
+        if (answer.isEmpty()) {
             return false;
         }
         // 获取验证码
         String captcha = getCache(uuid, delete);
 
         // 效验成功
-        if (code.equalsIgnoreCase(captcha)) {
+        if (answer.equalsIgnoreCase(captcha)) {
             return true;
         }
 
         return false;
+    }
+
+    /**
+     * 用户交上来的验证码在核对前先整理：手机输入法常在末尾多带一个空格，中文输入法下打出来的字母和数字
+     * 可能是全角的。全角折成半角，去掉首尾空白（包括全角空格和不换行空格）和看不见的格式字符。
+     * 图形验证码和短信验证码本身都只有字母和数字，这样整理不会把错的变成对的。
+     */
+    static String cleanAnswer(String code) {
+        if (code == null) {
+            return "";
+        }
+        String folded = Normalizer.normalize(code, Normalizer.Form.NFKC).replaceAll("\\p{Cf}", "");
+        return folded.replaceAll("^[\\s\\p{Z}]+|[\\s\\p{Z}]+$", "");
     }
 
     @Override
@@ -135,7 +150,7 @@ public class CaptchaServiceImpl implements CaptchaService {
     public boolean validateSMSValidateCode(String phone, String code, Boolean delete) {
         // 本机调试的固定验证码直接通过，不要求先发过验证码，也不受发送次数限制。
         String fixedCode = smsService.fixedVerificationCode();
-        if (fixedCode != null && fixedCode.equals(code)) {
+        if (fixedCode != null && fixedCode.equals(cleanAnswer(code))) {
             return true;
         }
         String key = RedisKeys.getSMSValidateCodeKey(phone);

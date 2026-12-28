@@ -6,6 +6,7 @@ import { CONSENT_VERSION } from '../lib/consent'
 import { PASSWORD_RULE, encryptPassword, passwordProblem } from '../lib/password'
 import RoleFigure from './RoleFigure'
 import { track } from '../lib/track'
+import { cleanCaptcha, cleanInviteCode, cleanPhone, cleanSmsCode } from '../lib/authInput'
 
 /** manager-api 的业务错误码。 */
 const INVITE_REQUIRED = 10210
@@ -32,7 +33,7 @@ function newCaptchaId() {
 }
 
 function validPhone(value: string) {
-  const digits = value.replace(/[\s-]/g, '')
+  const digits = cleanPhone(value)
   return /^(\+?86)?1[3-9]\d{9}$/.test(digits) || /^\+\d{6,15}$/.test(digits)
 }
 
@@ -105,10 +106,12 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
 
   /** 弹窗里点“发送”：带着图形验证码发短信。 */
   async function sendCode() {
-    if (!captcha.trim()) { setCaptchaError('请输入图片里的字符'); captchaInput.current?.focus(); return }
+    // 输入法常在末尾带一个空格，中文输入法下字母可能是全角的：都整理掉再核对。
+    const answer = cleanCaptcha(captcha)
+    if (!answer) { setCaptchaError('请输入图片里的字符'); captchaInput.current?.focus(); return }
     setSending(true); setCaptchaError('')
     try {
-      const result = await post('/api/auth/sms-code', { phone, captchaId, captcha: captcha.trim() })
+      const result = await post('/api/auth/sms-code', { phone: cleanPhone(phone), captchaId, captcha: answer })
       if (result.ok) {
         track('sms_requested')
         setCaptchaOpen(false)
@@ -135,7 +138,8 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
     event.preventDefault()
     setError(''); setNotice('')
     if (!validPhone(phone)) { setError('请输入正确的手机号'); return }
-    if (usesCode && !/^\d{4,8}$/.test(code.trim())) { setError('请输入短信里的验证码'); return }
+    const smsCode = cleanSmsCode(code)
+    if (usesCode && !/^\d{4,8}$/.test(smsCode)) { setError('请输入短信里的验证码'); return }
     if (mode === 'login' && method === 'password' && !password) { setError('请输入密码'); passwordInput.current?.focus(); return }
     if (mode === 'register') {
       const problem = passwordProblem(password)
@@ -146,12 +150,12 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
     try {
       const result = mode === 'register'
         ? await post('/api/auth/register', {
-          phone, code: code.trim(), password: await encryptPassword(password),
-          inviteCode: inviteCode.trim(), consentVersion: CONSENT_VERSION,
+          phone: cleanPhone(phone), code: smsCode, password: await encryptPassword(password),
+          inviteCode: cleanInviteCode(inviteCode), consentVersion: CONSENT_VERSION,
         })
         : method === 'password'
-          ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password), consentVersion: CONSENT_VERSION })
-          : await post('/api/auth/login', { phone, code: code.trim(), consentVersion: CONSENT_VERSION })
+          ? await post('/api/auth/login-password', { phone: cleanPhone(phone), password: await encryptPassword(password), consentVersion: CONSENT_VERSION })
+          : await post('/api/auth/login', { phone: cleanPhone(phone), code: smsCode, consentVersion: CONSENT_VERSION })
       if (result.ok) {
         // 漏斗里“短信验证通过”的一步：验证码登录、直接注册都算，flow 区分是从哪条路过来的。密码登录不算。
         if (mode === 'register') { track('sms_verified', { flow: 'register' }); track('registration_succeeded') }
@@ -216,7 +220,7 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
         <span className="field-row">
           <input
             ref={codeInput} type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="6 位验证码"
-            value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} maxLength={8}
+            value={code} onChange={(event) => setCode(cleanSmsCode(event.target.value))} maxLength={8}
             aria-label="验证码"
           />
           <button type="button" className="button" onClick={askForCaptcha} disabled={sending || cooldown > 0}>
@@ -242,7 +246,7 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
           ref={inviteInput} type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false}
           placeholder="内测期间注册需要邀请码" value={inviteCode}
           onChange={(event) => setInviteCode(event.target.value)} maxLength={32} aria-label="邀请码"
-          aria-invalid={inviteNeeded && !inviteCode.trim()}
+          aria-invalid={inviteNeeded && !cleanInviteCode(inviteCode)}
         />
       </label>}
       {mode === 'login' && <button type="button" className="link-button auth-switch" onClick={() => switchTo('login', method === 'code' ? 'password' : 'code')}>
