@@ -155,6 +155,7 @@ public class AppAuthServiceImpl implements AppAuthService {
         }
 
         redisUtils.delete(failureKey);
+        recordConsent(user.getId(), dto.getConsentVersion());
         return appUserTokens.createSession(user.getId(), deviceLabel, ip);
     }
 
