@@ -223,6 +223,36 @@ class AppAuthServiceTest {
     }
 
     @Test
+    void passwordLoginRecordsTheAgreedTermsVersionToo() {
+        when(users.getByPhone(PHONE)).thenReturn(user(7L, "Right1A"));
+        when(tokens.createSession(7L, "web", IP)).thenReturn(new AppTokenVO("app_s", 1, "appr_s", 2));
+
+        try (MockedStatic<Sm2DecryptUtil> sm2 = mockStatic(Sm2DecryptUtil.class)) {
+            sm2.when(() -> Sm2DecryptUtil.decryptLoginPassword("enc-right", null, params)).thenReturn("Right1A");
+            AppPasswordLoginDTO agreed = passwordLogin("enc-right");
+            agreed.setConsentVersion("2026-12-28");
+            service.loginByPassword(agreed, "web", IP);
+            // 旧客户端不带版本号时照常登录，只是不记。
+            service.loginByPassword(passwordLogin("enc-right"), "web", IP);
+        }
+
+        verify(accountData).recordConsent(7L, "2026-12-28");
+        verify(accountData, org.mockito.Mockito.times(1)).recordConsent(any(), any());
+    }
+
+    @Test
+    void aPasswordLoginThatFailsRecordsNoConsent() {
+        when(users.getByPhone(PHONE)).thenReturn(user(7L, "Right1A"));
+        try (MockedStatic<Sm2DecryptUtil> sm2 = mockStatic(Sm2DecryptUtil.class)) {
+            sm2.when(() -> Sm2DecryptUtil.decryptLoginPassword("enc-wrong", null, params)).thenReturn("Wrong1A");
+            AppPasswordLoginDTO wrong = passwordLogin("enc-wrong");
+            wrong.setConsentVersion("2026-12-28");
+            assertThrows(RenException.class, () -> service.loginByPassword(wrong, "web", IP));
+        }
+        verify(accountData, never()).recordConsent(any(), any());
+    }
+
+    @Test
     void codeLoginForANewPhoneSendsThemToRegisterAndKeepsTheCode() {
         when(captcha.validateSMSValidateCode(PHONE, "123456", false)).thenReturn(true);
         when(users.getByPhone(PHONE)).thenReturn(null);

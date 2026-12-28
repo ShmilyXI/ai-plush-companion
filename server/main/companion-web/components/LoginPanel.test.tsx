@@ -238,7 +238,7 @@ describe('LoginPanel', () => {
 
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[1][0]).toBe('/api/auth/login')
-    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ phone: '138 0013 8000', code: '123456', consentVersion: '2026-11-20.2' })
+    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ phone: '138 0013 8000', code: '123456', consentVersion: '2026-12-28' })
   })
 
   it('takes an unregistered phone to sign-up with its number and code, and registers it with a password and invite', async () => {
@@ -279,7 +279,7 @@ describe('LoginPanel', () => {
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[2][0]).toBe('/api/auth/register')
     expect(bodyOf(fetchMock.mock.calls[2])).toEqual({
-      phone: '13800138000', code: '123456', password: 'enc:Abc12345', inviteCode: 'abcd2345', consentVersion: '2026-11-20.2',
+      phone: '13800138000', code: '123456', password: 'enc:Abc12345', inviteCode: 'abcd2345', consentVersion: '2026-12-28',
     })
   })
 
@@ -297,7 +297,7 @@ describe('LoginPanel', () => {
 
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/login-password')
-    expect(bodyOf(fetchMock.mock.calls[0])).toEqual({ phone: '13800138000', password: 'enc:Abc12345' })
+    expect(bodyOf(fetchMock.mock.calls[0])).toEqual({ phone: '13800138000', password: 'enc:Abc12345', consentVersion: '2026-12-28' })
 
     fireEvent.click(screen.getByRole('button', { name: '忘记密码？用验证码登录' }))
     expect(screen.getByRole('textbox', { name: '验证码' })).toBeInTheDocument()

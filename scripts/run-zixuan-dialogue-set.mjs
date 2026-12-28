@@ -21,7 +21,7 @@ import { selectDialogueCases } from './zixuan-dialogue-cases.mjs'
 const siteBase = (process.env.PUBLIC_SITE_BASE || 'http://127.0.0.1:8010').replace(/\/$/, '')
 const phone = process.env.ZIXUAN_TEST_PHONE
 const smsCode = process.env.ZIXUAN_TEST_SMS_CODE
-const consentVersion = process.env.ZIXUAN_CONSENT_VERSION || '2026-11-20.2'
+const consentVersion = process.env.ZIXUAN_CONSENT_VERSION || '2026-12-28'
 const templateName = process.env.ZIXUAN_DIALOGUE_TEMPLATE || '紫萱'
 const outputFile = process.env.ZIXUAN_DIALOGUE_OUTPUT || `output/zixuan-dialogue-${new Date().toISOString().replaceAll(':', '-')}.json`
 const ledgerFile = process.env.ZIXUAN_DIALOGUE_LEDGER

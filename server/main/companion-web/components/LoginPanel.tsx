@@ -150,7 +150,7 @@ export default function LoginPanel({ onSignedIn, initialInviteCode = '' }: { onS
           inviteCode: inviteCode.trim(), consentVersion: CONSENT_VERSION,
         })
         : method === 'password'
-          ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password) })
+          ? await post('/api/auth/login-password', { phone, password: await encryptPassword(password), consentVersion: CONSENT_VERSION })
           : await post('/api/auth/login', { phone, code: code.trim(), consentVersion: CONSENT_VERSION })
       if (result.ok) {
         // 漏斗里“短信验证通过”的一步：验证码登录、直接注册都算，flow 区分是从哪条路过来的。密码登录不算。

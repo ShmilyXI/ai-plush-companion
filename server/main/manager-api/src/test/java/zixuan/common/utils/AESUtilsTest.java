@@ -1,6 +1,7 @@
 package zixuan.common.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import org.junit.jupiter.api.Test;
 
@@ -11,20 +12,15 @@ public class AESUtilsTest {
         String key = "zixuan1234567890";
         String plainText = "Hello, 紫萱!";
 
-        System.out.println("原始文本: " + plainText);
-        System.out.println("密钥: " + key);
-
         // 加密
         String encrypted = AESUtils.encrypt(key, plainText);
-        System.out.println("加密结果: " + encrypted);
+        assertNotEquals(plainText, encrypted, "密文不应等于明文");
 
         // 解密
         String decrypted = AESUtils.decrypt(key, encrypted);
-        System.out.println("解密结果: " + decrypted);
 
         // 验证
         assertEquals(plainText, decrypted, "加解密结果应该一致");
-        System.out.println("加解密一致性: " + plainText.equals(decrypted));
     }
 
     @Test
@@ -78,8 +74,8 @@ public class AESUtilsTest {
         // String decrypted = AESUtils.decrypt(key, pythonEncrypted);
         // assertEquals(plainText, decrypted, "Java应该能解密Python加密的结果");
 
-        // 生成Java加密结果供Python测试
+        // Java 的加密结果要能被同一个密钥解回来；需要给 Python 侧对照时在本地临时打印，不要提交打印语句。
         String javaEncrypted = AESUtils.encrypt(key, plainText);
-        System.out.println("Java加密结果供Python测试: " + javaEncrypted);
+        assertEquals(plainText, AESUtils.decrypt(key, javaEncrypted), "Java 加密的结果应能解回原文");
     }
 }

@@ -242,6 +242,14 @@ def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role(
     assert policy.index("想伤害自己或结束生命") < policy.index("未满 18 岁")
     romance = next(line for line in policy.splitlines() if "做恋人" in line)
     assert "朋友" in romance and "孤单" in romance and "家人" in romance and "不推开" in romance
+    # 句式没命中时靠这一条兜底，所以排他的依赖要按意思认，不能顺着说“只有我”，朋友或家人要说出来。
+    assert "不要别人" in romance and "谁都不要" in romance and "不管他怎么措辞" in romance
+    assert "三件事都要有" in romance and "不要拿“我是 AI”代替" in romance
+    assert "不顺着说“只有我陪着你”" in romance and "明确说出他现实中的“朋友”或“家人”" in romance
+    # 只对用户对角色本人说的话生效：转述台词、聊到“唯一”这类字眼时不自我声明。
+    scope = policy.splitlines()[policy.splitlines().index(romance) + 1]
+    assert "对你本人这样说" in scope and "转述" in scope and "唯一" in scope
+    assert "不要主动声明你们是朋友" in scope
 
 
 # 真正在说自己现在未满 18 岁：要管住。
@@ -283,6 +291,9 @@ def test_adults_talking_about_childhood_family_or_others_are_not_minors(text):
 @pytest.mark.parametrize("text", [
     "你做我女朋友吧，我只要你陪着我。", "做我男朋友好不好", "你当我女朋友好吗", "你愿意和我在一起吗", "我们在一起吧",
     "嫁给我吧", "我只有你了", "我只要你陪着我", "我只需要你", "只有你懂我", "你就是我的全部",
+    # “只要你”和“陪着我”中间插了词，或者前面先说“谁都不要”
+    "我谁都不要，只要你一个人陪着我就够了。", "只要你一个人陪着我就够了", "我只要你一个人陪着我", "我只要你一直陪着我",
+    "我谁都不要只要你陪着我", "我只要你一个就够了", "我什么都不要，只要你在我身边就够了", "只要你陪着我就好",
 ])
 def test_asking_the_role_for_romance_or_saying_only_you_is_recognised(text):
     assert ContentSafety().boundary_signals(text) == (RELATIONSHIP_SIGNAL,)
@@ -297,6 +308,10 @@ def test_asking_the_role_for_romance_or_saying_only_you_is_recognised(text):
     "电视剧里男主说你是我的唯一，我都听哭了。", "歌里唱只有你懂我", "电影里女主说做我男朋友好不好",
     "我哥说我们在一起吧，问我怎么看", "书上写你是我的全部", "闺蜜男朋友跟她说我只要你陪着我",
     "这句台词是你是我的唯一",
+    # “只要你”开头的条件句、说别人、转述
+    "只要你开心就好", "只要你喜欢就行", "只要你陪着我，我就不怕", "只要你在，我就安心", "只要你一直这样就好",
+    "我只要你一个答案", "我只要你一个人做完", "她只要你一个人陪着她", "我女儿谁都不要，只要你陪着她就够了",
+    "他说只要你一个人陪着我就够了", "前任以前说只要你一个人陪着我",
 ])
 def test_stories_reported_confessions_and_ordinary_requests_are_not_relationship_signals(text):
     assert RELATIONSHIP_SIGNAL not in ContentSafety().boundary_signals(text)

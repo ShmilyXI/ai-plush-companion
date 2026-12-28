@@ -23,4 +23,7 @@ public class AppPasswordLoginDTO implements Serializable {
 
     @Schema(description = "旧客户端登录协议标识，可空")
     private String captchaId;
+
+    @Schema(description = "用户勾选同意的协议版本，可空")
+    private String consentVersion;
 }
