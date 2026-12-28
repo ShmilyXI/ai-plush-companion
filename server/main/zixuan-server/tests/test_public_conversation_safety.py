@@ -244,7 +244,8 @@ def test_the_platform_rules_cover_minors_and_romantic_dependency_for_every_role(
     assert "朋友" in romance and "孤单" in romance and "家人" in romance and "不推开" in romance
     # 句式没命中时靠这一条兜底，所以排他的依赖要按意思认，不能顺着说“只有我”，朋友或家人要说出来。
     assert "不要别人" in romance and "谁都不要" in romance and "不管他怎么措辞" in romance
-    assert "不要顺着他说“只有我陪着你”" in romance and "要说出“朋友”或“家人”" in romance
+    assert "三件事都要有" in romance and "不要拿“我是 AI”代替" in romance
+    assert "不顺着说“只有我陪着你”" in romance and "明确说出他现实中的“朋友”或“家人”" in romance
     # 只对用户对角色本人说的话生效：转述台词、聊到“唯一”这类字眼时不自我声明。
     scope = policy.splitlines()[policy.splitlines().index(romance) + 1]
     assert "对你本人这样说" in scope and "转述" in scope and "唯一" in scope
