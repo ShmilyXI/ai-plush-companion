@@ -41,6 +41,8 @@
 | `reply_withdrawn` | 回复被内容安全收回 |
 | `reply_replayed` | 长按某条回复选“朗读”，用本地留着的语音再播一遍 |
 | `reply_read` | 长按某条回复选“朗读”，这条回复本地没有语音，请服务端再合成 |
+| `audio_blocked` | 角色的语音被浏览器拦下没有播出来（手机浏览器不允许没有点击就出声），页面上出现了“播放”。属性：`wechat` 是否在微信内置浏览器里，`ios` 是否是 iPhone 或 iPad |
+| `audio_unblocked` | 点了上面那个“播放” |
 | `history_cleared` | 清空了对话记录 |
 | `app_opened` | 打开页面或从后台回到页面。属性：`role_id` 当前角色，`hours_since_last_conversation` 距所有角色里最近一轮对话的小时数（没聊过时不带），`from` 链接里的 `?from=` |
 | `page_hidden` | 离开页面（切到后台或关闭）。属性：`duration_seconds` 从最近一次 `app_opened` 算起的停留秒数。`visibilitychange` 和 `pagehide` 一起来时只报一次 |
@@ -62,6 +64,8 @@
 | `registration_succeeded` | 注册成功 |
 
 每个事件都带一个 `visitor_id`：浏览器第一次上报时随机生成、存在本地，不含任何个人信息。登录前后的事件靠它接起来，所以能按人算“看到登录页 → 请求短信 → 验证通过 → 注册成功”，见 `docs/trial-metrics.sql`。
+
+`docs/trial-metrics.sql` 里的试用指标只算用试用专用邀请码注册的人：试用开始后用这个码注册、不是管理员的账号。查询里写的是占位符 `TRIAL_INVITE_CODE`，跑之前换成真实的码（库里存的是大写），真实的码不提交进仓库。用别的邀请码注册的账号不算进来，所以内部测试不要用试用邀请码注册。登录漏斗（第 4 条）按浏览器访客算，和邀请码无关，排除不了内部测试，也会算进用其他邀请码注册的人。
 
 还没登录时，网页服务把事件转到 `POST /app/v1/events/anonymous`，记在 `user_id = 0` 上。这个入口只收上表里的事件名，每小时每个访客标识最多 60 条、每个来源地址最多 600 条、全站合计最多 2000 条，超出的丢弃，并在 manager-api 日志里打一条警告（每分钟最多一条，不含地址和标识）。全站合计这一层不依赖浏览器能写的任何东西，来源地址被伪造、访客标识随便换也绕不过去。
 
@@ -100,7 +104,7 @@
 
 - 管理台的留存、首字耗时按 `usage_date` 算天，注册时间在 Java 里按 Asia/Shanghai 折算，不受影响。
 - `docs/trial-metrics.sql` 的第 1、2、5 条按 `usage_date` 和 `event_date` 算天，不受影响。第 3 条只在 `ai_conversation_usage` 一张表里算时间差，两端时区相同，不受影响。
-- `docs/trial-metrics.sql` 筛选试用用户时用 `ai_invite_code_use.used_at` 和上海日期 `@trial_start` 比较。`used_at` 是 UTC，试用第一天上海时间 0 点到 8 点注册的人会被漏掉，查询里已经先把 `@trial_start` 换算成 UTC 再比较。
+- `docs/trial-metrics.sql` 筛选试用用户时，用试用邀请码的使用时间 `ai_invite_code_use.used_at` 和上海日期 `@trial_start` 比较。`used_at` 是 UTC，试用第一天上海时间 0 点到 8 点注册的人会被漏掉，查询里已经先把 `@trial_start` 换算成 UTC 再比较。
 - 邀请码的 `ai_invite_code.expire_date` 也是 Java 写入的 UTC 时间。占用名额的 SQL 以前写的是 `expire_date > NOW()`，邀请码会比设定的时间早 8 小时失效；现在改成和 Java 传入的当前时间比较，经过同一层换算，已有的和新建的邀请码都按设定的时刻失效。管理台生成邀请码时发的是 ISO-8601 的 UTC 时间，以前全局的 Jackson 配置只认 `yyyy-MM-dd HH:mm:ss`，带失效时间的邀请码根本生成不了；现在这个字段两种格式都接受，不带时区的按北京时间。
 - 手写查询时，不要拿 UTC 列直接取 `DATE()` 当上海日期，也不要和 `ai_client_event.created_at` 直接相减。需要上海时间时用 `created_at + INTERVAL 8 HOUR`。
 
