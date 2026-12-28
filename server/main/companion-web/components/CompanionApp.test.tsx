@@ -9,15 +9,17 @@ vi.mock('../lib/track', () => ({ track: (name: string, props?: Record<string, un
 const events = (name: string) => tracked.filter((item) => item.name === name)
 
 // 测试环境里没有声卡。这里只记下页面要求播放了什么、按什么顺序。
-const audio = vi.hoisted(() => ({ played: [] as string[], texts: [] as string[], stops: 0, playing: false, current: '' }))
+const audio = vi.hoisted(() => ({ played: [] as string[], texts: [] as string[], stops: 0, playing: false, current: '', unlocks: [] as string[], blocked: false, resumed: 0 }))
 vi.mock('../lib/playback', () => ({
   createPlayback: () => ({
-    unlock() {},
+    unlock() { audio.unlocks.push(String(window.event?.type ?? '')) },
     play(bytes: Uint8Array, mimeType: string, text?: string) {
       audio.played.push(`${mimeType}:${new TextDecoder().decode(bytes)}`)
       if (text) audio.texts.push(text)
     },
-    stop() { audio.stops += 1; audio.playing = false },
+    stop() { audio.stops += 1; audio.playing = false; audio.blocked = false },
+    blocked: () => audio.blocked,
+    resumeBlocked() { audio.resumed += 1; audio.blocked = false },
     isPlaying: () => audio.playing,
     level: () => 0,
     playedMs: () => 0,
@@ -107,6 +109,7 @@ describe('CompanionApp', () => {
     FakeWebSocket.textReply = null
     tracked.length = 0
     audio.played = []; audio.texts = []; audio.stops = 0; audio.playing = false; audio.current = ''
+    audio.unlocks = []; audio.blocked = false; audio.resumed = 0
     // 测试环境没有本地存储，用一个只在内存里的代替。每个测试从空的开始。
     const stored = new Map<string, string>()
     vi.stubGlobal('localStorage', {
@@ -751,6 +754,42 @@ describe('CompanionApp', () => {
     expect(audio.stops).toBeGreaterThan(0)
     expect(audio.played).toEqual(['audio/mpeg:one', 'audio/mpeg:two'])
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('unlocks sound on the events a phone counts as a tap, not only when the finger goes down', async () => {
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始实时通话' })).toBeEnabled())
+    audio.unlocks = []
+    fireEvent.pointerDown(document.body)
+    fireEvent.pointerUp(document.body)
+    fireEvent.touchEnd(document.body)
+    fireEvent.click(document.body)
+    fireEvent.keyDown(document.body, { key: 'a' })
+    expect(audio.unlocks).toEqual(['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
+  })
+
+  it('says so when the browser keeps a reply silent and plays it on a tap', async () => {
+    render(<CompanionApp />)
+    await waitFor(() => expect(screen.getByRole('button', { name: '开始实时通话' })).toBeEnabled())
+    const socket = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]
+    socket.emit({ type: 'turn.started', turn_id: 'turn-1', details: {} })
+    socket.emit({ type: 'tts.audio', turn_id: 'turn-1', details: { mime_type: 'audio/mpeg', data: btoa('one') } })
+    expect(audio.played).toEqual(['audio/mpeg:one'])
+    expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument()
+    // 浏览器把这句拦下了。
+    audio.blocked = true
+    fireEvent.click(await screen.findByRole('button', { name: '播放' }, { timeout: 2000 }))
+    expect(audio.resumed).toBe(1)
+    expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument()
+    expect(events('audio_blocked')).toHaveLength(1)
+    expect(events('audio_unblocked')).toHaveLength(1)
+
+    // 用户没点“播放”就接着说下一句：上一轮没播出来的语音不再留着，提示也收起来。
+    audio.blocked = true
+    expect(await screen.findByRole('button', { name: '播放' }, { timeout: 2000 })).toBeVisible()
+    socket.emit({ type: 'turn.started', turn_id: 'turn-2', details: {} })
+    expect(audio.blocked).toBe(false)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '播放' })).not.toBeInTheDocument())
   })
 
   it('keeps a reply in one bubble when its first sentence of audio arrives before any text', async () => {

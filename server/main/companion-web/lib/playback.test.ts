@@ -13,12 +13,20 @@ class FakeSource {
 
 class FakeContext {
   static instances: FakeContext[] = []
-  state: 'suspended' | 'running' | 'closed' = 'suspended'
+  /** 模拟浏览器还不让出声：resume() 不返回，也不会开始。 */
+  static locked = false
+  state: 'suspended' | 'running' | 'closed' | 'interrupted' = 'suspended'
+  resumes = 0
   currentTime = 0
   destination = {}
   sources: FakeSource[] = []
   constructor() { FakeContext.instances.push(this) }
-  async resume() { this.state = 'running' }
+  resume() {
+    this.resumes += 1
+    if (FakeContext.locked) return new Promise<void>(() => undefined)
+    this.state = 'running'
+    return Promise.resolve()
+  }
   async close() { this.state = 'closed' }
   createBufferSource() { const source = new FakeSource(); this.sources.push(source); return source }
   // 用第一个字节当作这段音频的秒数，方便验证排队。
@@ -31,12 +39,17 @@ class FakeContext {
 
 class FakeAudio {
   static instances: FakeAudio[] = []
+  /** 模拟浏览器拦下没有手势的播放。 */
+  static refuse = false
   onended: (() => void) | null = null
   currentTime = 0
   paused = false
   played = false
   constructor(readonly src: string) { FakeAudio.instances.push(this) }
-  async play() { this.played = true }
+  async play() {
+    if (FakeAudio.refuse) throw Object.assign(new Error('not allowed'), { name: 'NotAllowedError' })
+    this.played = true
+  }
   pause() { this.paused = true }
 }
 
@@ -45,7 +58,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 describe('playback', () => {
   beforeEach(() => {
     FakeContext.instances = []
+    FakeContext.locked = false
     FakeAudio.instances = []
+    FakeAudio.refuse = false
     vi.stubGlobal('Audio', FakeAudio)
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: () => undefined })
   })
@@ -157,5 +172,94 @@ describe('playback', () => {
 
     expect(FakeContext.instances[0].sources).toHaveLength(0)
     expect(FakeAudio.instances).toHaveLength(1)
+  })
+
+  it('keeps clips the browser refuses to play and plays them in order once the user taps', async () => {
+    vi.stubGlobal('AudioContext', FakeContext)
+    FakeAudio.refuse = true
+    const playback = createPlayback()
+    playback.play(new Uint8Array([2]), 'audio/mpeg', '甲。')
+    await settle()
+    expect(playback.blocked()).toBe(true)
+    expect(playback.isPlaying()).toBe(false)
+    // 后面到的也排在被拦下的后面，不单独去试。
+    playback.play(new Uint8Array([3]), 'audio/mpeg', '乙。')
+    await settle()
+    expect(FakeAudio.instances).toHaveLength(1)
+
+    // 用户点了“播放”：在这次点击里解锁，按原来的顺序从头播。
+    playback.resumeBlocked()
+    await settle()
+    expect(playback.blocked()).toBe(false)
+    const context = FakeContext.instances[0]
+    expect(context.sources.map((source) => source.startedAt)).toEqual([0, 2])
+    expect(playback.current()).toBe('甲。')
+  })
+
+  it('forgets refused clips when playback is stopped', async () => {
+    vi.stubGlobal('AudioContext', undefined)
+    FakeAudio.refuse = true
+    const playback = createPlayback()
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    await settle()
+    expect(playback.blocked()).toBe(true)
+    playback.stop()
+    expect(playback.blocked()).toBe(false)
+
+    // 没有 AudioContext 的浏览器：点“播放”时直接在这次点击里用 <audio> 播。
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    await settle()
+    FakeAudio.refuse = false
+    playback.resumeBlocked()
+    expect(FakeAudio.instances[FakeAudio.instances.length - 1].played).toBe(true)
+  })
+
+  it('still treats other playback errors as the end of a clip', async () => {
+    vi.stubGlobal('AudioContext', undefined)
+    const playback = createPlayback()
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    FakeAudio.instances[0].play = async () => { throw Object.assign(new Error('bad file'), { name: 'NotSupportedError' }) }
+    await settle()
+    expect(playback.blocked()).toBe(false)
+  })
+
+  it('resumes a context that is not running yet before playing, the way Android allows after the page was tapped', async () => {
+    vi.stubGlobal('AudioContext', FakeContext)
+    FakeContext.locked = true
+    const playback = createPlayback()
+    playback.unlock()
+    const context = FakeContext.instances[0]
+    expect(context.state).toBe('suspended')
+    FakeContext.locked = false
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    await settle()
+    expect(context.state).toBe('running')
+    expect(context.sources).toHaveLength(1)
+    expect(FakeAudio.instances).toHaveLength(0)
+  })
+
+  it('falls back to an audio element when the context will not start outside a tap', async () => {
+    vi.stubGlobal('AudioContext', FakeContext)
+    FakeContext.locked = true
+    const playback = createPlayback()
+    playback.unlock()
+    playback.play(new Uint8Array([2]), 'audio/mpeg')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(FakeContext.instances[0].sources).toHaveLength(0)
+    expect(FakeAudio.instances).toHaveLength(1)
+    expect(FakeAudio.instances[0].played).toBe(true)
+  })
+
+  it('resumes an interrupted context on the next tap', async () => {
+    vi.stubGlobal('AudioContext', FakeContext)
+    const playback = createPlayback()
+    playback.unlock()
+    await settle()
+    const context = FakeContext.instances[0]
+    context.state = 'interrupted'
+    playback.unlock()
+    expect(context.state).toBe('running')
+    expect(context.resumes).toBe(2)
   })
 })

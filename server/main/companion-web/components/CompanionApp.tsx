@@ -41,6 +41,8 @@ const RECONNECT_MAX_MS = 15_000
 const AUTO_CONNECT_DELAY_MS = 150
 /** 用户关掉了自动朗读。记在浏览器里，下次打开还是关着。 */
 const MUTED_KEY = 'companion.muted'
+/** 浏览器认作用户手势、可以在里面解锁声音的事件。 */
+const UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const
 /** 用户在顶栏把角色形象关掉了。记在浏览器里，存的是 '0'。 */
 const FIGURE_KEY = 'companion.figure'
 /** 连续聊了这么久之后提醒用户休息。中间停了一段时间就重新计时。 */
@@ -272,6 +274,8 @@ export default function CompanionApp() {
   const [replyEmotion, setReplyEmotion] = useState<ReplyEmotion | null>(null)
   // 关掉自动朗读后，回复只显示文字，想听的时候长按回复选“重新朗读”。语音通话不受影响。
   const [muted, setMuted] = useState(false)
+  // 有语音被浏览器拦下没播出来，要给用户一个“播放”。
+  const [audioBlocked, setAudioBlocked] = useState(false)
   const mutedRef = useRef(false)
   const liveRef = useRef(false)
   liveRef.current = live
@@ -444,15 +448,27 @@ export default function CompanionApp() {
     }
   }, [fail, playback, replay])
 
-  // 手机浏览器只允许在用户手势里开始播放声音。第一次触摸或按键时解锁，之后到达的语音回复才能自动播放。
+  // 手机浏览器只允许在用户手势里开始播放声音。用户触摸或按键时解锁，之后到达的语音回复才能自动播放。
+  // 手指按下时的 pointerdown 不算手势，抬起时的 pointerup、touchend 和 click 才算，所以都要监听。
   useEffect(() => {
     const unlock = () => playback().unlock()
-    window.addEventListener('pointerdown', unlock, { capture: true })
-    window.addEventListener('keydown', unlock, { capture: true })
+    for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlock, { capture: true })
+    // 微信内置浏览器：它的 JS 桥就绪后，在桥的回调里试着解锁一次。有的版本允许在这里出声，不允许也没有坏处。
+    const scope = window as Window & { WeixinJSBridge?: { invoke?: (name: string, args: object, callback: () => void) => void } }
+    const viaWeixin = () => { try { scope.WeixinJSBridge?.invoke?.('getNetworkType', {}, unlock) } catch { /* 不是微信或桥不可用 */ } }
+    if (scope.WeixinJSBridge) viaWeixin()
+    else document.addEventListener('WeixinJSBridgeReady', viaWeixin, { once: true })
     return () => {
-      window.removeEventListener('pointerdown', unlock, { capture: true })
-      window.removeEventListener('keydown', unlock, { capture: true })
+      for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlock, { capture: true })
+      document.removeEventListener('WeixinJSBridgeReady', viaWeixin)
     }
+  }, [playback])
+
+  /** 浏览器拦下了语音，用户点了“播放”：在这次点击里解锁，把没播出来的从头播。 */
+  const playBlocked = useCallback(() => {
+    playback().resumeBlocked()
+    setAudioBlocked(false)
+    track('audio_unblocked')
   }, [playback])
 
   /** 用户说了一句话（打字或语音）。用来判断是不是在连续使用。 */
@@ -526,8 +542,8 @@ export default function CompanionApp() {
     if (event.type === 'turn.started') {
       const sent = textTurnRef.current
       if (sent && event.turn_id && details.request_id === sent.requestId) sent.turnId = event.turn_id
-      // 开始新的一轮时，正在朗读的旧回复停下。
-      if (readingRef.current) { readingRef.current = null; stopPlayback() }
+      // 开始新的一轮时，正在朗读的旧回复停下。上一轮被浏览器拦下、用户没点“播放”的语音也不再留着。
+      if (readingRef.current || playbackRef.current?.blocked()) { readingRef.current = null; stopPlayback() }
       assistantTurnRef.current = event.turn_id || null; turnActiveRef.current = true; setTurnPhase('waiting'); setReplyEmotion(null); return }
     if (event.type === 'reply.emotion') { setReplyEmotion(parseReplyEmotion(details.emotion)); return }
     if (event.type === 'llm.delta') {
@@ -956,9 +972,17 @@ export default function CompanionApp() {
 
   // 隔一小会儿看一眼角色的声音是不是在播、念到哪一句，用来显示“在说话”和通话里的字幕。
   useEffect(() => {
+    let wasBlocked = false
     const timer = window.setInterval(() => {
       setVoicing(Boolean(playbackRef.current?.isPlaying()))
       setCaption(playbackRef.current?.current() ?? '')
+      const blocked = Boolean(playbackRef.current?.blocked())
+      setAudioBlocked(blocked)
+      if (blocked && !wasBlocked) {
+        const agent = navigator.userAgent
+        track('audio_blocked', { wechat: /MicroMessenger/i.test(agent), ios: /iPhone|iPad|iPod/i.test(agent) })
+      }
+      wasBlocked = blocked
     }, 200)
     return () => window.clearInterval(timer)
   }, [])
@@ -1153,6 +1177,11 @@ export default function CompanionApp() {
           {restReminder && <div className="notice" role="status">
             <span>已经连续聊了两个小时啦，起来活动一下、喝点水，休息一会儿再聊吧。</span>
             <button type="button" className="notice-action" onClick={() => { setRestReminder(false); activeSinceRef.current = Date.now() }}>知道了</button>
+          </div>}
+          {audioBlocked && <div className="notice" role="status">
+            <span>浏览器没有让声音自动播放。</span>
+            <button type="button" className="notice-action" onClick={playBlocked}><Volume2 size={14} />播放</button>
+            <button type="button" className="notice-close" aria-label="不播了" onClick={() => { stopPlayback(); setAudioBlocked(false) }}><X size={16} /></button>
           </div>}
           {quotaExhausted && <div className="notice" role="status">今天聊得够多啦，明天再来找{roleName}吧。之前聊过的内容都还在。</div>}
         </div>
