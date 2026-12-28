@@ -5,12 +5,12 @@ export const metadata: Metadata = { title: '隐私政策 - 紫萱' }
 
 /**
  * 隐私政策草案。内容按系统实际的数据处理方式写，改动数据处理方式时要同步改这里，
- * 并更新 lib/consent.ts 里的版本号。方括号里的内容需要运营主体填写，全文需要法务审定。
+ * 并更新 lib/consent.ts 里的版本号。运营信息在 lib/legal-config.ts，全文需要法务审定。
  */
 export default function PrivacyPage() {
   return <main className="legal">
     <h1>隐私政策</h1>
-    <p className="draft-note">草案，版本 2026-11-20.2。内测期间使用，正式对外前需经法务审定，并补全方括号里的信息。</p>
+    <p className="draft-note">草案，版本 2026-11-20.2。内测期间使用，正式对外前需经法务审定。</p>
     <p>紫萱是一个 AI 陪伴对话服务，由{operatorName}提供。这份政策说明我们会保存你的哪些信息、用来做什么、你可以怎样查看和删除。</p>
 
     <h2>我们保存什么</h2>
