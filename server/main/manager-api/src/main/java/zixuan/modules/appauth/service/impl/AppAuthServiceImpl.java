@@ -398,7 +398,8 @@ public class AppAuthServiceImpl implements AppAuthService {
         if (raw == null) {
             throw new RenException(ErrorCode.PHONE_FORMAT_ERROR);
         }
-        String phone = raw.replaceAll("[\\s-]", "");
+        // 从通讯录或短信自动填进来的号码里可能夹着不换行空格、全角空格和看不见的方向控制符。
+        String phone = raw.replaceAll("[\\s\\p{Z}\\p{Cf}-]", "");
         // +8613800138000 / 008613800138000 → +8613800138000
         String mainland = phone.replaceFirst("^\\+86", "").replaceFirst("^0086", "");
         if (mainland.matches("^1[3-9]\\d{9}$")) {

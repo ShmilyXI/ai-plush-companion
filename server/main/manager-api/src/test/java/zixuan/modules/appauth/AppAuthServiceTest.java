@@ -426,6 +426,17 @@ class AppAuthServiceTest {
     }
 
     @Test
+    void codeLoginIgnoresInvisibleMarksAndNonBreakingSpacesInAnAutofilledPhone() {
+        when(captcha.validateSMSValidateCode("+8613900139000", "123456", false)).thenReturn(true);
+        when(users.getByPhone("+8613900139000")).thenReturn(user(9L, null));
+        when(tokens.createSession(eq(9L), any(), any())).thenReturn(new AppTokenVO("app_s", 1, "appr_s", 2));
+
+        AppCodeLoginDTO dto = codeLogin("123456");
+        dto.setPhone("\u202A+86\u00A0139\u00A00013\u30009000\u202C");
+        assertNotNull(service.loginBySmsCode(dto, "android", IP));
+    }
+
+    @Test
     void smsCodeRejectsInvalidPhoneFormat() {
         RenException error = assertThrows(RenException.class,
                 () -> service.sendSmsCode("12345", IP));

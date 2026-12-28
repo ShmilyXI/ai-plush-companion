@@ -220,25 +220,27 @@ describe('LoginPanel', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '手机号' }), { target: { value: '138 0013 8000' } })
     fireEvent.click(screen.getByRole('button', { name: '获取验证码' }))
     const image = document.querySelector('.captcha-image img')?.getAttribute('src')
-    fireEvent.change(screen.getByRole('textbox', { name: '图片里的字符' }), { target: { value: ' aB3dE ' } })
+    // 手机输入法在末尾带了个空格，中文输入法下第一个字母是全角的：都整理掉再交给服务端。
+    fireEvent.change(screen.getByRole('textbox', { name: '图片里的字符' }), { target: { value: ' ａB3dE ' } })
     fireEvent.click(screen.getByRole('button', { name: '发送验证码' }))
 
     expect(await screen.findByRole('status')).toHaveTextContent('验证码已发送')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /秒后重发/ })).toBeDisabled()
     const sent = bodyOf(fetchMock.mock.calls[0])
-    expect(sent).toMatchObject({ phone: '138 0013 8000', captcha: 'aB3dE' })
+    // 手机号中间的空格也去掉，和登录时交的一样。
+    expect(sent).toMatchObject({ phone: '13800138000', captcha: 'aB3dE' })
     // 图片地址里的编号和交回去核对的是同一个。
     expect(image).toBe(`/api/auth/captcha?id=${String(sent.captchaId)}`)
 
-    fireEvent.change(screen.getByRole('textbox', { name: '验证码' }), { target: { value: '12a34 56' } })
+    fireEvent.change(screen.getByRole('textbox', { name: '验证码' }), { target: { value: '１2a34 56' } })
     expect(screen.getByRole('textbox', { name: '验证码' })).toHaveValue('123456')
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: '登录' }))
 
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[1][0]).toBe('/api/auth/login')
-    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ phone: '138 0013 8000', code: '123456', consentVersion: '2026-12-28' })
+    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ phone: '13800138000', code: '123456', consentVersion: '2026-12-28' })
   })
 
   it('takes an unregistered phone to sign-up with its number and code, and registers it with a password and invite', async () => {

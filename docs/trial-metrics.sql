@@ -1,10 +1,14 @@
 -- 七天试用的指标查询（MySQL 8）。全部是只读的聚合查询，结果里没有手机号和对话内容。
 --
 -- 用前改两处：
---   @trial_start      试用从哪天开始（上海时间的日期）。
---   'TEST_BATCH_CODE' 要排除的测试邀请码，出现在每条查询的 trial_users 里，可以写多个。
+--   @trial_start        试用从哪天开始（上海时间的日期）。
+--   'TRIAL_INVITE_CODE' 换成试用专用的邀请码，出现在第 1、2、3、5 条查询的 trial_users 里。库里的邀请码
+--                       统一存成大写，照大写填。真实的邀请码只在跑查询时填，不要提交进仓库。
 --
--- 试用用户：用过邀请码注册、不是管理员、邀请码不在测试批次里的账号。五条查询都用同一个口径。
+-- 试用用户：试用开始后用试用邀请码注册、不是管理员的账号。第 1、2、3、5 条都用这个口径。
+-- 只认试用邀请码，用别的邀请码注册的账号（包括内部测试）都不算进来；所以内部测试不要用试用邀请码注册。
+-- 第 4 条登录漏斗不经过 trial_users：它按浏览器访客算，登录前不知道是谁、用的哪个邀请码，
+-- 排除不了内部测试，也会算进用其他邀请码注册的人。
 --
 -- 「主回复」是用户说了一句、角色回答了一轮（失败的轮次不记用量）。ai_conversation_usage 里还有角色
 -- 主动开口的开场白（input_mode = 'opening'），PR 35 合并后还会有提炼记忆的用量。两种库的写法：
@@ -28,7 +32,7 @@ WITH trial_users AS (
   JOIN ai_invite_code_use use_log ON use_log.user_id = u.id
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
-    AND code.code NOT IN ('TEST_BATCH_CODE')
+    AND code.code = 'TRIAL_INVITE_CODE'
     AND use_log.used_at >= @trial_start_utc
 ), replied AS (
   SELECT DISTINCT user_id
@@ -50,7 +54,7 @@ WITH trial_users AS (
   JOIN ai_invite_code_use use_log ON use_log.user_id = u.id
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
-    AND code.code NOT IN ('TEST_BATCH_CODE')
+    AND code.code = 'TRIAL_INVITE_CODE'
     AND use_log.used_at >= @trial_start_utc
 ), replies AS (
   SELECT usage_row.user_id, usage_row.usage_date
@@ -84,7 +88,7 @@ WITH trial_users AS (
   JOIN ai_invite_code_use use_log ON use_log.user_id = u.id
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
-    AND code.code NOT IN ('TEST_BATCH_CODE')
+    AND code.code = 'TRIAL_INVITE_CODE'
     AND use_log.used_at >= @trial_start_utc
 ), reply_rows AS (
   SELECT usage_row.user_id, usage_row.created_at,
@@ -116,7 +120,8 @@ FROM per_visit;
 -- 登录前的事件记在 user_id = 0 上，验证通过以后的事件记在真实用户上，两边靠同一个 visitor_id 接起来。
 -- sms_verified 的 props.flow：login 是老用户验证码登录，login_unregistered 是在登录页验证通过后被转去注册，
 -- register 是直接注册成功。只看新用户时可以在 funnel 的 verified 里加上 flow <> 'login'。
--- 访客在登录前不知道是谁，这条查询没法排除管理员和测试账号，试用期间请用单独的浏览器做内部测试。
+-- 访客在登录前不知道是谁，这条查询和邀请码无关，没法排除管理员和内部测试，也会算进用其他邀请码注册的人。
+-- 试用期间请用单独的浏览器做内部测试，看结果时把内部测试的次数心里减掉。
 WITH funnel AS (
   SELECT JSON_UNQUOTE(JSON_EXTRACT(props, '$.visitor_id')) AS visitor_id,
          MAX(name = 'login_page_viewed') AS viewed,
@@ -144,7 +149,7 @@ WITH trial_users AS (
   JOIN ai_invite_code_use use_log ON use_log.user_id = u.id
   JOIN ai_invite_code code ON code.id = use_log.code_id
   WHERE u.super_admin = 0
-    AND code.code NOT IN ('TEST_BATCH_CODE')
+    AND code.code = 'TRIAL_INVITE_CODE'
     AND use_log.used_at >= @trial_start_utc
 ), opened_days AS (
   SELECT DISTINCT e.user_id, e.event_date

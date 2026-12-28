@@ -7,6 +7,7 @@ import { readProactive, saveProactive } from '../lib/companionMode'
 import { PASSWORD_RULE, encryptPassword, passwordProblem } from '../lib/password'
 import { daysTogether, loadProfile, planLine, type ProfileSummary } from '../lib/profile'
 import { avatarFromFile } from '../lib/avatarImage'
+import { cleanSmsCode } from '../lib/authInput'
 
 /** 昵称最多几个字，一个表情算一个字。和 manager-api 的检查一致。 */
 const NICKNAME_MAX = 20
@@ -170,7 +171,7 @@ export default function AccountPanel({ roleCount, account = true, onClose, onSig
       <span className="field-row">
         <input
           type="text" inputMode="numeric" autoComplete="one-time-code" placeholder="6 位验证码" maxLength={8}
-          value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} aria-label={label}
+          value={code} onChange={(event) => setCode(cleanSmsCode(event.target.value))} aria-label={label}
           onKeyDown={(event) => { if (event.key === 'Enter' && onEnter) onEnter() }}
         />
         <button type="button" className="button" onClick={() => void sendCode()} disabled={busy || cooldown > 0}>
